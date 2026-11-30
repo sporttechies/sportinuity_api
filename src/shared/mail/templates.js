@@ -363,7 +363,145 @@ function travelBookingInvoice({ booking: b }) {
   };
 }
 
+// ---- Events marketplace orders ----------------------------------------------------
+const orderLink = (o) => `${publicUrl()}/events/order/${encodeURIComponent(o.reference)}`;
+const orderTotal = (o) => (o.totalCents === 0 ? "Free" : `${String(o.currency).trim()} ${(Number(o.totalCents) / 100).toFixed(2)}`);
+const orderRows = (o) => [
+  ["Order", o.reference],
+  ["Event", o.event.title],
+  ["Date", o.event.startDate],
+  ["Venue", `${o.event.venue ? `${o.event.venue}, ` : ""}${o.event.city}`],
+  ["Tickets", String(o.ticketCount)],
+  ["Total", orderTotal(o)],
+];
+
+function eventOrderConfirmed({ order: o }) {
+  return {
+    subject: `Your tickets for ${o.event.title} (${o.reference})`,
+    html: layout({
+      preheader: `Order ${o.reference} is confirmed. Your tickets are attached.`,
+      heading: "Your tickets are ready",
+      bodyHtml: `<p>Hi ${esc(o.contactName)}, your order is confirmed. Your e-tickets are attached as a PDF. Show the QR code on each ticket at the entrance.</p>${detailsTable(orderRows(o))}`,
+      cta: { label: "View your order", href: orderLink(o) },
+    }),
+    text: `Order ${o.reference} for ${o.event.title} is confirmed. Your tickets are attached. ${orderLink(o)}`,
+  };
+}
+
+function eventOrderInvoice({ order: o }) {
+  return {
+    subject: `Invoice ${o.invoice.number} for your ${o.event.title} tickets`,
+    html: layout({
+      preheader: `Invoice ${o.invoice.number} - ${orderTotal(o)}`,
+      heading: "Your invoice is ready",
+      bodyHtml: `<p>Hi ${esc(o.contactName)}, your invoice is attached as a PDF. Please pay by bank transfer using the details on it and quote the invoice number. We'll email your tickets as soon as the payment is confirmed.</p>${detailsTable([
+        ["Invoice", o.invoice.number], ...orderRows(o), ["Due date", o.invoice.dueDate],
+      ])}`,
+      cta: { label: "View your order", href: orderLink(o) },
+    }),
+    text: `Invoice ${o.invoice.number} (${orderTotal(o)}) for order ${o.reference} is attached. ${orderLink(o)}`,
+  };
+}
+
+function eventOrderCancelled({ order: o, reason }) {
+  return {
+    subject: `Order ${o.reference} cancelled`,
+    html: layout({
+      preheader: `Order ${o.reference} was cancelled.`,
+      heading: "Your order was cancelled",
+      bodyHtml: `<p>Hi ${esc(o.contactName)}, your ticket order has been cancelled and the tickets are no longer valid.</p>${reason ? `<p><strong>Note:</strong> ${esc(reason)}</p>` : ""}${detailsTable(orderRows(o))}`,
+      cta: { label: "View your order", href: orderLink(o) },
+    }),
+    text: `Order ${o.reference} was cancelled. ${orderLink(o)}`,
+  };
+}
+
+function eventOrderReceived({ order: o }) {
+  return {
+    subject: `We received your order ${o.reference}`,
+    html: layout({
+      preheader: `Order ${o.reference} for ${o.event.title}`,
+      heading: "Order received",
+      bodyHtml: `<p>Hi ${esc(o.contactName)}, thanks for your order. Your tickets are held for you. We'll email an invoice to pay by bank transfer, and send your tickets as soon as the payment is confirmed.</p>${detailsTable(orderRows(o))}<p style="font-size:13px;color:#64748b">To check on your order you'll need this reference and the email or phone number you ordered with.</p>`,
+      cta: { label: "View your order", href: orderLink(o) },
+    }),
+    text: `Order ${o.reference} received for ${o.event.title}. ${orderLink(o)}`,
+  };
+}
+
+function managerNewEventOrder({ order: o }) {
+  return {
+    subject: `New ticket order ${o.reference} - ${o.event.title}`,
+    html: layout({
+      preheader: `${o.organisation || o.contactName} ordered ${o.ticketCount} ticket${o.ticketCount === 1 ? "" : "s"}.`,
+      heading: "New ticket order",
+      bodyHtml: detailsTable([
+        ...orderRows(o),
+        ["Buyer", o.organisation ? `${o.organisation} (${o.contactName})` : o.contactName],
+        ["Email", o.contactEmail],
+        ["Phone", o.contactPhone],
+      ]),
+      cta: { label: "Open order", href: `${managerUrl()}/events/orders/${o.id}` },
+    }),
+    text: `New ticket order ${o.reference}. ${managerUrl()}/events/orders/${o.id}`,
+  };
+}
+
+const eventRows = (e) => [
+  ["Event", e.title],
+  ["Dates", e.startDate === e.endDate ? e.startDate : `${e.startDate} to ${e.endDate}`],
+  ["Place", [e.venue, e.city].filter(Boolean).join(", ")],
+];
+
+function organiserWelcome({ name, organisation }) {
+  return {
+    subject: "Welcome to Sportinuity",
+    html: layout({
+      preheader: "Your organiser account is ready.",
+      heading: "Welcome, " + name,
+      bodyHtml: `<p>Your organiser account for <strong>${esc(organisation)}</strong> is ready. You can now add your events and submit them for review. Once our team approves an event it goes live on the Sportinuity events page.</p>`,
+      cta: { label: "Add your first event", href: `${publicUrl()}/organiser` },
+    }),
+    text: `Welcome to Sportinuity. Add your events at ${publicUrl()}/organiser`,
+  };
+}
+
+function managerEventSubmitted({ event: e, organiser }) {
+  return {
+    subject: `Event submitted for review: ${e.title}`,
+    html: layout({
+      preheader: `${organiser.organisation} submitted ${e.title}.`,
+      heading: "An event needs review",
+      bodyHtml: detailsTable([...eventRows(e), ["Organiser", organiser.organisation], ["Contact", `${organiser.name} (${organiser.email})`]]),
+      cta: { label: "Review event", href: `${managerUrl()}/events/${e.id}` },
+    }),
+    text: `${organiser.organisation} submitted ${e.title} for review. ${managerUrl()}/events/${e.id}`,
+  };
+}
+
+function organiserEventReviewed({ event: e, outcome, note }) {
+  const live = outcome === "published";
+  return {
+    subject: live ? `Your event is live: ${e.title}` : `Changes needed: ${e.title}`,
+    html: layout({
+      preheader: live ? `${e.title} is now on Sportinuity.` : `Please update ${e.title} and submit it again.`,
+      heading: live ? "Your event is live" : "Changes needed before we can publish",
+      bodyHtml: `<p>${live ? "We approved your event and it is now listed on the Sportinuity events page." : "We reviewed your event and need a few changes before it can go live. Update it and submit it again."}</p>${note ? `<p><strong>Note from our team:</strong> ${esc(note)}</p>` : ""}${detailsTable(eventRows(e))}`,
+      cta: { label: live ? "View your events" : "Update your event", href: `${publicUrl()}/organiser` },
+    }),
+    text: `${live ? "Your event is live" : "Changes needed"}: ${e.title}. ${publicUrl()}/organiser`,
+  };
+}
+
 module.exports = {
+  organiserWelcome,
+  managerEventSubmitted,
+  organiserEventReviewed,
+  eventOrderReceived,
+  managerNewEventOrder,
+  eventOrderConfirmed,
+  eventOrderInvoice,
+  eventOrderCancelled,
   travelBookingReceived,
   managerNewTravelBooking,
   travelBookingStatus,

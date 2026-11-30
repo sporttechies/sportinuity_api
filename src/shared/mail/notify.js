@@ -151,7 +151,67 @@ function travelBookingInvoice(booking, pdf) {
   });
 }
 
+// ---- Events marketplace orders -----------------------------------------------------
+// `order` is the serialized order (see events/orders.controller).
+function eventOrderConfirmed(order, pdf) {
+  return run("eventOrderConfirmed", async () => {
+    sendMailSafe({
+      to: order.contactEmail,
+      ...templates.eventOrderConfirmed({ order }),
+      attachments: [{ filename: `tickets-${order.reference}.pdf`, content: pdf.toString("base64") }],
+    });
+  });
+}
+function eventOrderInvoice(order, pdf) {
+  return run("eventOrderInvoice", async () => {
+    sendMailSafe({
+      to: order.contactEmail,
+      ...templates.eventOrderInvoice({ order }),
+      attachments: [{ filename: `invoice-${order.invoice.number}.pdf`, content: pdf.toString("base64") }],
+    });
+  });
+}
+function eventOrderCancelled(order, reason) {
+  return run("eventOrderCancelled", async () => {
+    if (order.contactEmail) sendMailSafe({ to: order.contactEmail, ...templates.eventOrderCancelled({ order, reason }) });
+  });
+}
+
+function eventOrderCreated(order) {
+  return run("eventOrderCreated", async () => {
+    // Free orders get their tickets straight away, so only paid orders need the "received" note.
+    if (order.contactEmail && order.status === "pending") sendMailSafe({ to: order.contactEmail, ...templates.eventOrderReceived({ order }) });
+    sendMailSafe({ to: await managerEmails(), ...templates.managerNewEventOrder({ order }) });
+  });
+}
+
+// ---- Event organisers --------------------------------------------------------------
+function organiserRegistered(organiser) {
+  return run("organiserRegistered", async () => {
+    sendMailSafe({ to: organiser.email, ...templates.organiserWelcome(organiser) });
+  });
+}
+function eventSubmitted(event, organiser) {
+  return run("eventSubmitted", async () => {
+    sendMailSafe({ to: await managerEmails(), ...templates.managerEventSubmitted({ event, organiser }) });
+  });
+}
+function eventReviewed(event, outcome, note) {
+  return run("eventReviewed", async () => {
+    if (!event.submittedBy) return;
+    const { rows } = await query(`SELECT email FROM auth_accounts WHERE id = $1 AND account_status = 'active'`, [event.submittedBy]);
+    if (rows[0]) sendMailSafe({ to: rows[0].email, ...templates.organiserEventReviewed({ event, outcome, note }) });
+  });
+}
+
 module.exports = {
+  organiserRegistered,
+  eventSubmitted,
+  eventReviewed,
+  eventOrderCreated,
+  eventOrderConfirmed,
+  eventOrderInvoice,
+  eventOrderCancelled,
   travelBookingCreated,
   travelBookingStatus,
   travelBookingInvoice,
