@@ -42,6 +42,7 @@ app.use("/api/assignments", require("./modules/assignments/assignments.routes"))
 app.use("/api/travel", require("./modules/travel/travel.routes"));
 app.use("/api/events", require("./modules/events/events.routes"));
 app.use("/api/organiser", require("./modules/events/organiser.routes"));
+app.use("/api/shop/admin", require("./modules/shop/admin.routes"));
 app.use("/api/public/events", require("./modules/events/public.routes"));
 app.use("/api/public/travel", require("./modules/travel/public.routes"));
 app.use((_req, res) => res.status(404).json({ message: "Not found" }));

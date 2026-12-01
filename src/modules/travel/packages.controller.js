@@ -27,7 +27,7 @@ const packageFields = {
   currency: z.preprocess((v) => (typeof v === "string" ? v.trim().toUpperCase() : v), z.string().regex(/^[A-Z]{3}$/, "Use a 3-letter currency code")).optional(),
   capacity: num,
   bookingDeadline: z.preprocess(blank, date.nullable().optional()),
-  coverImageUrl: z.preprocess(blank, z.string().trim().url().max(500).nullable().optional()),
+  coverImageUrl: z.preprocess(blank, z.string().trim().url().max(500).refine((u) => /^https?:\/\//i.test(u), "Enter a full link starting with https://").nullable().optional()),
   inclusions: z.array(z.string().trim().min(1).max(120)).max(30).optional(),
   exclusions: opt(1000),
 };

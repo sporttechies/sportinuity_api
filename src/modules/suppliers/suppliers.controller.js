@@ -18,7 +18,7 @@ const body = z.object({
   ),
   city: opt(80),
   country: z.preprocess(blank, z.string().trim().length(2).toUpperCase().nullable().optional()),
-  website: z.preprocess(blank, z.string().trim().url().max(300).nullable().optional()),
+  website: z.preprocess(blank, z.string().trim().url().max(300).refine((u) => /^https?:\/\//i.test(u), "Enter a full link starting with https://").nullable().optional()),
   notes: opt(1000),
   isActive: z.boolean().optional(),
 });

@@ -10,7 +10,8 @@ const STATUSES = ["draft", "pending_review", "published", "cancelled", "archived
 const blank = (v) => (v === "" ? null : v);
 const opt = (max) => z.preprocess(blank, z.string().trim().max(max).nullable().optional());
 const date = z.iso.date({ error: "Choose a date" });
-const url = z.preprocess(blank, z.string().trim().url("Enter a full link starting with https://").max(500).nullable().optional());
+// Only http(s) links: z.url() alone also accepts javascript: and data: URLs, which would run if rendered as a link.
+const url = z.preprocess(blank, z.string().trim().url("Enter a full link starting with https://").max(500).refine((u) => /^https?:\/\//i.test(u), "Enter a full link starting with https://").nullable().optional());
 const cents = z.preprocess((v) => (v === "" || v == null ? undefined : Number(v)), z.number({ error: "Enter a price" }).int().min(0).max(1_000_000_000));
 const intOrNull = (max) => z.preprocess((v) => (v === "" || v == null ? null : Number(v)), z.number().int().min(1).max(max).nullable().optional());
 

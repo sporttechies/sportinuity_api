@@ -106,4 +106,27 @@ async function deletePlayerPhoto(teamId, playerId) {
   }
 }
 
-module.exports = { uploadLogo, deleteLogo, uploadPlayerPhoto, deletePlayerPhoto, sign };
+/** Shop product photos: sportinuity/shop/<productId>/<imageId>. Returns the https URL. */
+async function uploadShopImage(productId, imageId, { buffer, mime }) {
+  const cfg = config();
+  if (!cfg) throw new HttpError(503, "Image uploads aren't configured on the server");
+  const result = await call(
+    cfg,
+    "upload",
+    { public_id: `sportinuity/shop/${productId}/${imageId}`, overwrite: "true", invalidate: "true" },
+    { file: `data:${mime};base64,${buffer.toString("base64")}` },
+  );
+  return result.secure_url;
+}
+
+async function deleteShopImage(productId, imageId) {
+  const cfg = config();
+  if (!cfg) return;
+  try {
+    await call(cfg, "destroy", { public_id: `sportinuity/shop/${productId}/${imageId}`, invalidate: "true" });
+  } catch (error) {
+    console.error("[cloudinary] shop image delete failed:", error.message);
+  }
+}
+
+module.exports = { uploadShopImage, deleteShopImage, uploadLogo, deleteLogo, uploadPlayerPhoto, deletePlayerPhoto, sign };
