@@ -28,7 +28,10 @@ app.get("/api/health", (_req, res) =>
 app.use("/api/auth", authRoutes);
 app.use("/api/team", teamRouter);
 app.use("/api/teams", publicTeamRouter);
-app.get("/api/registration-options", require("./modules/editions/editions.controller").options);
+app.get(
+  "/api/registration-options",
+  require("./modules/editions/editions.controller").options,
+);
 app.use("/api/logistics", logisticsRoutes);
 app.use("/api/manager", managerRoutes);
 app.use("/api/invoices", require("./modules/invoices/invoices.routes"));
@@ -38,11 +41,16 @@ app.use("/api/rooming", require("./modules/rooming/rooming.routes"));
 app.use("/api/meals", require("./modules/meals/meals.routes"));
 app.use("/api/transport", require("./modules/transport/transport.routes"));
 app.use("/api/messages", require("./modules/messages/messages.routes"));
-app.use("/api/assignments", require("./modules/assignments/assignments.routes"));
+app.use(
+  "/api/assignments",
+  require("./modules/assignments/assignments.routes"),
+);
 app.use("/api/travel", require("./modules/travel/travel.routes"));
 app.use("/api/events", require("./modules/events/events.routes"));
 app.use("/api/organiser", require("./modules/events/organiser.routes"));
+app.use("/api/vendor", require("./modules/shop/vendor.routes"));
 app.use("/api/shop/admin", require("./modules/shop/admin.routes"));
+app.use("/api/shop", require("./modules/shop/public.routes"));
 app.use("/api/public/events", require("./modules/events/public.routes"));
 app.use("/api/public/travel", require("./modules/travel/public.routes"));
 app.use((_req, res) => res.status(404).json({ message: "Not found" }));

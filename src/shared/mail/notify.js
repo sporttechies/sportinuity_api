@@ -204,7 +204,95 @@ function eventReviewed(event, outcome, note) {
   });
 }
 
+// ---- Shop orders -------------------------------------------------------------------
+/** Shop staff and managers. MANAGER_NOTIFY_EMAIL, when set, overrides the list like it does for managers. */
+async function shopTeamEmails() {
+  const override = (process.env.MANAGER_NOTIFY_EMAIL || "").split(",").map((e) => e.trim()).filter(Boolean);
+  if (override.length) return override;
+  const { rows } = await query(`SELECT email FROM auth_accounts WHERE account_type IN ('manager', 'shop_manager') AND account_status = 'active'`);
+  return rows.map((r) => r.email);
+}
+function shopOrderCreated(order) {
+  return run("shopOrderCreated", async () => {
+    if (order.contactEmail) sendMailSafe({ to: order.contactEmail, ...templates.shopOrderReceived({ order }) });
+    const to = await shopTeamEmails();
+    if (to.length) sendMailSafe({ to, ...templates.managerNewShopOrder({ order }) });
+  });
+}
+function shopOrderInvoice(order, pdf) {
+  return run("shopOrderInvoice", async () => {
+    sendMailSafe({ to: order.contactEmail, ...templates.shopOrderInvoice({ order }), attachments: [{ filename: `invoice-${order.invoice.number}.pdf`, content: pdf.toString("base64") }] });
+  });
+}
+function shopOrderStatus(order, reason) {
+  return run("shopOrderStatus", async () => {
+    if (!order.contactEmail) return;
+    const { rows } = await query(`SELECT pickup_address, pickup_instructions FROM shop_settings WHERE id`);
+    const mail = templates.shopOrderStatus({ order, reason, settings: { pickupAddress: rows[0]?.pickup_address, pickupInstructions: rows[0]?.pickup_instructions } });
+    if (mail) sendMailSafe({ to: order.contactEmail, ...mail });
+  });
+}
+
+// ---- Shop vendors ------------------------------------------------------------------
+function vendorApplied(vendor) {
+  return run("vendorApplied", async () => {
+    sendMailSafe({ to: vendor.contactEmail, ...templates.vendorApplicationReceived({ vendor }) });
+    const to = await shopTeamEmails();
+    if (to.length) sendMailSafe({ to, ...templates.managerNewVendor({ vendor }) });
+  });
+}
+function vendorStatusChanged(vendor, outcome, note) {
+  return run("vendorStatusChanged", async () => {
+    const mail = templates.vendorStatus({ vendor, outcome, note });
+    if (mail) sendMailSafe({ to: vendor.contactEmail, ...mail });
+  });
+}
+function vendorProductSubmitted(product, vendor) {
+  return run("vendorProductSubmitted", async () => {
+    const to = await shopTeamEmails();
+    if (to.length) sendMailSafe({ to, ...templates.managerProductSubmitted({ product, vendor }) });
+  });
+}
+function vendorProductReviewed(product, outcome, note) {
+  return run("vendorProductReviewed", async () => {
+    const { rows } = await query(`SELECT v.contact_email FROM shop_vendors v JOIN auth_accounts a ON a.id = v.auth_account_id WHERE v.id = $1 AND a.account_status = 'active'`, [product.vendorId]);
+    if (rows[0]) sendMailSafe({ to: rows[0].contact_email, ...templates.vendorProductReviewed({ product, outcome, note }) });
+  });
+}
+
+function shopShipmentShipped(order, shipment) {
+  return run("shopShipmentShipped", async () => {
+    if (order.contactEmail) sendMailSafe({ to: order.contactEmail, ...templates.shopShipmentShipped({ order, shipment }) });
+  });
+}
+/** Tells each vendor in a newly paid order that they can send their shipment. */
+function vendorShipmentsPaid(order) {
+  return run("vendorShipmentsPaid", async () => {
+    for (const sh of order.shipments.filter((x) => x.vendorId && x.status === "paid")) {
+      const { rows } = await query(`SELECT v.contact_name AS "contactName", v.contact_email AS email FROM shop_vendors v JOIN auth_accounts a ON a.id = v.auth_account_id WHERE v.id = $1 AND a.account_status = 'active'`, [sh.vendorId]);
+      if (rows[0]) sendMailSafe({ to: rows[0].email, ...templates.vendorShipmentToSend({ vendor: rows[0], order, shipment: sh }) });
+    }
+  });
+}
+function vendorPayout(payout) {
+  return run("vendorPayout", async () => {
+    const { rows } = await query(`SELECT contact_name AS "contactName", contact_email AS email FROM shop_vendors WHERE id = $1`, [payout.vendorId]);
+    if (rows[0]) sendMailSafe({ to: rows[0].email, ...templates.vendorPayoutRecorded({ vendor: rows[0], payout }) });
+  });
+}
+
 module.exports = {
+  shopShipmentShipped,
+  vendorShipmentsPaid,
+  vendorPayout,
+  vendorApplied,
+  vendorStatusChanged,
+  vendorProductSubmitted,
+  vendorProductReviewed,
+  shopOrderCreated,
+  shopOrderInvoice,
+  shopOrderStatus,
+  shopTeamEmails,
   organiserRegistered,
   eventSubmitted,
   eventReviewed,

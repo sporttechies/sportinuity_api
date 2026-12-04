@@ -8,6 +8,7 @@ const { HttpError } = require("../../shared/http-error");
 const { signToken } = require("../../shared/middleware/auth");
 const { parseLogoDataUrl } = require("../../shared/logo-upload");
 const cloudinary = require("../../shared/cloudinary");
+const notify = require("../../shared/mail/notify");
 
 const blank = (v) => (v === "" ? null : v);
 const opt = (max) => z.preprocess(blank, z.string().trim().max(max).nullable().optional());
@@ -138,6 +139,13 @@ const categoryRemove = wrap(async (req, res) => {
   res.json({ ok: true });
 });
 
+// Items on orders that are still being handled stop a variant or product from being deleted.
+const OPEN = `('pending','paid','shipped')`;
+async function guardOpenOrders(column, value, what) {
+  const r = await query(`SELECT 1 FROM shop_order_items i JOIN shop_orders o ON o.id = i.order_id WHERE i.${column} = $1 AND o.status IN ${OPEN} LIMIT 1`, [value]);
+  if (r.rows.length) throw new HttpError(409, `${what} is on an order that is still open. Finish or cancel that order first.`);
+}
+
 // ---- products
 const productFields = {
   name: z.string().trim().min(2, "Name the product").max(160),
@@ -148,6 +156,7 @@ const productFields = {
   currency: z.preprocess((v) => (typeof v === "string" ? v.trim().toUpperCase() : v), z.string().regex(/^[A-Z]{3}$/, "Use a 3-letter currency code")).optional(),
   featured: z.boolean().optional(),
   tags: z.array(z.string().trim().min(1).max(40)).max(20).optional(),
+  vendorId: z.preprocess(blank, idSchema.nullable().optional()), // shop team only; vendors are always scoped to themselves
 };
 const optionsSchema = z.record(z.string().trim().min(1).max(40), z.string().trim().min(1).max(60)).refine((o) => Object.keys(o).length <= 4, "Use at most 4 options");
 const variantFields = {
@@ -173,16 +182,17 @@ const variantOut = (r) => ({
   stock: r.stock, trackStock: r.track_stock, lowStockThreshold: r.low_stock_threshold, lowStock: r.track_stock && r.stock <= r.low_stock_threshold, active: r.active, sortOrder: r.sort_order,
 });
 const PRODUCT_SQL = `
-  SELECT p.*, c.name AS category_name,
+  SELECT p.*, c.name AS category_name, vd.name AS vendor_name, vd.slug AS vendor_slug, vd.status AS vendor_status,
     (SELECT url FROM shop_product_images i WHERE i.product_id = p.id ORDER BY i.sort_order, i.created_at LIMIT 1) AS cover_url,
     (SELECT count(*) FROM shop_variants v WHERE v.product_id = p.id) AS variant_count,
     (SELECT min(price_cents) FROM shop_variants v WHERE v.product_id = p.id AND v.active) AS price_from,
     (SELECT max(price_cents) FROM shop_variants v WHERE v.product_id = p.id AND v.active) AS price_to,
     (SELECT COALESCE(sum(stock), 0) FROM shop_variants v WHERE v.product_id = p.id AND v.track_stock) AS total_stock,
     (SELECT count(*) FROM shop_variants v WHERE v.product_id = p.id AND v.track_stock AND v.stock <= v.low_stock_threshold) AS low_stock_count
-  FROM shop_products p LEFT JOIN shop_categories c ON c.id = p.category_id`;
+  FROM shop_products p LEFT JOIN shop_categories c ON c.id = p.category_id LEFT JOIN shop_vendors vd ON vd.id = p.vendor_id`;
 const productOut = (r) => ({
   id: r.id, slug: r.slug, name: r.name, categoryId: r.category_id, categoryName: r.category_name, summary: r.summary, description: r.description, brand: r.brand,
+  vendorId: r.vendor_id, vendorName: r.vendor_name, vendorSlug: r.vendor_slug, vendorStatus: r.vendor_status, reviewNote: r.review_note,
   currency: r.currency, status: r.status, featured: r.featured, tags: r.tags, coverUrl: r.cover_url, variantCount: Number(r.variant_count),
   priceFromCents: r.price_from, priceToCents: r.price_to, totalStock: Number(r.total_stock), lowStockCount: Number(r.low_stock_count), createdAt: r.created_at, updatedAt: r.updated_at,
 });
@@ -197,6 +207,9 @@ async function loadProduct(pid, db = { query }) {
 }
 async function checkCategory(categoryId, db = { query }) {
   if (categoryId && !(await db.query(`SELECT 1 FROM shop_categories WHERE id = $1`, [categoryId])).rows.length) throw new HttpError(400, "Choose a category from the list");
+}
+async function checkVendor(vendorId, db = { query }) {
+  if (vendorId && !(await db.query(`SELECT 1 FROM shop_vendors WHERE id = $1`, [vendorId])).rows.length) throw new HttpError(400, "Choose a vendor from the list");
 }
 async function insertVariant(db, pid, v, userId) {
   const sku = v.sku ?? `SP-${(await db.query(`SELECT nextval('shop_sku_seq') AS n`)).rows[0].n}`;
@@ -217,14 +230,18 @@ async function insertVariant(db, pid, v, userId) {
 }
 
 const productList = wrap(async (req, res) => {
-  const { status, categoryId, q, lowStock } = req.query;
+  const { status, categoryId, q, lowStock, vendorId } = req.query;
   const where = [], vals = [];
+  const scope = req.vendorScope ?? null;
+  if (scope) { vals.push(scope); where.push(`p.vendor_id = $${vals.length}`); }
+  else if (vendorId === "none") where.push(`p.vendor_id IS NULL`);
+  else if (vendorId) { vals.push(id(vendorId, "Vendor not found")); where.push(`p.vendor_id = $${vals.length}`); }
   if (status) { vals.push(String(status)); where.push(`p.status = $${vals.length}`); }
   if (categoryId) { vals.push(id(categoryId, "Category not found")); where.push(`p.category_id = $${vals.length}`); }
   if (q) { vals.push(`%${String(q).trim()}%`); where.push(`(p.name ILIKE $${vals.length} OR p.brand ILIKE $${vals.length} OR EXISTS (SELECT 1 FROM shop_variants v WHERE v.product_id = p.id AND v.sku ILIKE $${vals.length}))`); }
   if (lowStock === "1") where.push(`EXISTS (SELECT 1 FROM shop_variants v WHERE v.product_id = p.id AND v.track_stock AND v.stock <= v.low_stock_threshold)`);
   const { rows } = await query(`${PRODUCT_SQL} ${where.length ? "WHERE " + where.join(" AND ") : ""} ORDER BY p.updated_at DESC LIMIT 500`, vals);
-  const counts = (await query(`SELECT status, count(*)::int AS n FROM shop_products GROUP BY status`)).rows;
+  const counts = (await query(`SELECT status, count(*)::int AS n FROM shop_products ${scope ? "WHERE vendor_id = $1" : ""} GROUP BY status`, scope ? [scope] : [])).rows;
   res.json({ data: rows.map(productOut), counts: Object.fromEntries(counts.map((c) => [c.status, c.n])) });
 });
 const productGet = wrap(async (req, res) => res.json({ data: await loadProduct(id(req.params.id, "Product not found")) }));
@@ -233,10 +250,12 @@ const productCreateH = wrap(async (req, res) => {
   const b = productCreate.parse(req.body);
   const pid = await tx(async (db) => {
     await checkCategory(b.categoryId, db);
+    const vendorId = req.vendorScope ?? b.vendorId ?? null;
+    await checkVendor(vendorId, db);
     const slug = await uniqueSlug("shop_products", b.name, db);
     const { rows } = await db.query(
-      `INSERT INTO shop_products (slug, name, category_id, summary, description, brand, currency, featured, tags, created_by) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id`,
-      [slug, b.name, b.categoryId ?? null, b.summary ?? null, b.description ?? null, b.brand ?? null, b.currency ?? "KES", b.featured ?? false, b.tags ?? [], req.user.id]);
+      `INSERT INTO shop_products (slug, name, category_id, summary, description, brand, currency, featured, tags, created_by, vendor_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING id`,
+      [slug, b.name, b.categoryId ?? null, b.summary ?? null, b.description ?? null, b.brand ?? null, b.currency ?? "KES", req.vendorScope ? false : b.featured ?? false, b.tags ?? [], req.user.id, vendorId]);
     for (const [i, v] of (b.variants ?? []).entries()) await insertVariant(db, rows[0].id, { ...v, sortOrder: v.sortOrder ?? i }, req.user.id);
     return rows[0].id;
   });
@@ -246,7 +265,13 @@ const productUpdate = wrap(async (req, res) => {
   const pid = id(req.params.id, "Product not found");
   const b = productPatch.parse(req.body);
   await checkCategory(b.categoryId);
-  const cols = { name: "name", categoryId: "category_id", summary: "summary", description: "description", brand: "brand", currency: "currency", featured: "featured", tags: "tags" };
+  if (req.vendorScope) { delete b.vendorId; delete b.featured; } // vendors can't move products or feature them
+  else if (b.vendorId !== undefined) {
+    await checkVendor(b.vendorId);
+    const cur = (await query(`SELECT vendor_id FROM shop_products WHERE id = $1`, [pid])).rows[0];
+    if (cur && cur.vendor_id !== b.vendorId) await guardOpenOrders("product_id", pid, "This product");
+  }
+  const cols = { name: "name", categoryId: "category_id", summary: "summary", description: "description", brand: "brand", currency: "currency", featured: "featured", tags: "tags", vendorId: "vendor_id" };
   const sets = [], vals = [pid];
   for (const [k, col] of Object.entries(cols)) if (b[k] !== undefined) { vals.push(b[k]); sets.push(`${col} = $${vals.length}`); }
   if (!sets.length) throw new HttpError(400, "Nothing to update");
@@ -256,19 +281,24 @@ const productUpdate = wrap(async (req, res) => {
 });
 const productStatus = wrap(async (req, res) => {
   const pid = id(req.params.id, "Product not found");
-  const { status } = z.object({ status: z.enum(["draft", "published", "archived"]) }).parse(req.body);
+  const { status, note } = z.object({ status: z.enum(["draft", "published", "archived"]), note: opt(1000) }).parse(req.body);
   const p = await loadProduct(pid);
   if (status === "published") {
     if (!p.variants.some((v) => v.active)) throw new HttpError(400, "Add at least one active variant with a price before publishing.");
     if (!p.images.length) throw new HttpError(400, "Add at least one photo before publishing.");
   }
-  await query(`UPDATE shop_products SET status = $2, updated_at = now() WHERE id = $1`, [pid, status]);
-  res.json({ data: await loadProduct(pid) });
+  // A review note travels with a product sent back to its vendor; approving or any other change clears it.
+  const sendBack = status === "draft" && p.status === "pending_review" && !!p.vendorId;
+  await query(`UPDATE shop_products SET status = $2, review_note = $3, updated_at = now() WHERE id = $1`, [pid, status, sendBack ? note ?? null : null]);
+  const out = await loadProduct(pid);
+  if (p.vendorId && p.status === "pending_review" && (status === "published" || sendBack)) notify.vendorProductReviewed(out, status === "published" ? "published" : "changes", note ?? null);
+  res.json({ data: out });
 });
 const productRemove = wrap(async (req, res) => {
   const pid = id(req.params.id, "Product not found");
   const p = await loadProduct(pid);
   if (p.status === "published") throw new HttpError(409, "Unpublish or archive this product before deleting it.");
+  await guardOpenOrders("product_id", pid, "This product");
   await query(`DELETE FROM shop_products WHERE id = $1`, [pid]);
   for (const img of p.images) cloudinary.deleteShopImage(pid, img.id);
   res.json({ ok: true });
@@ -321,6 +351,7 @@ const variantRemove = wrap(async (req, res) => {
   const p = await loadProduct(pid);
   if (p.status === "published" && p.variants.filter((v) => v.active && v.id !== vid).length === 0)
     throw new HttpError(409, "A published product needs at least one active variant. Unpublish it first.");
+  await guardOpenOrders("variant_id", vid, "This variant");
   await query(`DELETE FROM shop_variants WHERE id = $1`, [vid]);
   res.json({ data: await loadProduct(pid) });
 });
@@ -352,10 +383,11 @@ const movements = wrap(async (req, res) => {
     `SELECT m.*, a.display_name AS by_name FROM shop_stock_movements m LEFT JOIN auth_accounts a ON a.id = m.created_by WHERE m.variant_id = $1 ORDER BY m.created_at DESC, m.id LIMIT 200`, [vid]);
   res.json({ data: rows.map((m) => ({ id: m.id, delta: m.delta, balanceAfter: m.balance_after, reason: m.reason, note: m.note, orderId: m.order_id, by: m.by_name, createdAt: m.created_at })) });
 });
-const lowStock = wrap(async (_req, res) => {
+const lowStock = wrap(async (req, res) => {
+  const scope = req.vendorScope ?? null;
   const { rows } = await query(
     `SELECT v.*, p.name AS product_name, p.status AS product_status FROM shop_variants v JOIN shop_products p ON p.id = v.product_id
-      WHERE v.track_stock AND v.active AND v.stock <= v.low_stock_threshold AND p.status <> 'archived' ORDER BY v.stock, p.name LIMIT 200`);
+      WHERE v.track_stock AND v.active AND v.stock <= v.low_stock_threshold AND p.status <> 'archived' ${scope ? "AND p.vendor_id = $1" : ""} ORDER BY v.stock, p.name LIMIT 200`, scope ? [scope] : []);
   res.json({ data: rows.map((r) => ({ ...variantOut(r), productName: r.product_name, productStatus: r.product_status })) });
 });
 
@@ -411,5 +443,5 @@ module.exports = {
   productList, productGet, productCreate: productCreateH, productUpdate, productStatus, productRemove,
   variantAdd, variantUpdate, variantRemove, stockAdjust, movements, lowStock,
   imageAdd, imageUpdate, imageReorder, imageRemove,
-  loadProduct, wrap, id, tx,
+  loadProduct, wrap, id, tx, opt, urlField, blank, intIn, slugify, uniqueSlug,
 };

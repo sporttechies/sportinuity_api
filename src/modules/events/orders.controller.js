@@ -96,7 +96,7 @@ async function load(orderId) {
 }
 
 const logEvent = (client, orderId, actorId, action, note) =>
-  client.query(`INSERT INTO event_order_events (order_id, actor_account_id, action, note) VALUES ($1,$2,$3,$4)`, [orderId, actorId, action, note ?? null]);
+  client.query(`INSERT INTO event_order_events (order_id, actor_account_id, action, note, created_at) VALUES ($1,$2,$3,$4, clock_timestamp())`, [orderId, actorId, action, note ?? null]);
 
 const ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"; // no 0/O/1/I
 const newCode = () => Array.from(crypto.randomBytes(10), (b) => ALPHABET[b % ALPHABET.length]).join("");

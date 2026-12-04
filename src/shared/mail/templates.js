@@ -447,6 +447,81 @@ function managerNewEventOrder({ order: o }) {
   };
 }
 
+// ---- Shop orders --------------------------------------------------------------------
+const shopUrl = () => (process.env.SHOP_APP_URL || "http://localhost:3003").replace(/\/$/, "");
+const shopManagerUrl = () => (process.env.SHOP_MANAGER_URL || "http://localhost:3002").replace(/\/$/, "");
+const shopLink = (o) => `${shopUrl()}/order/${encodeURIComponent(o.reference)}`;
+const shopMoney = (o, cents) => (cents === 0 ? "Free" : `${String(o.currency).trim()} ${(Number(cents) / 100).toFixed(2)}`);
+const shopRows = (o) => [
+  ["Order", o.reference],
+  ["Items", o.items.map((i) => `${i.quantity} x ${i.productName} (${i.variantName})`).join("; ")],
+  ["Delivery", o.deliveryMethod === "pickup" ? "Pickup" : `Delivery to ${[o.shipping?.address, o.shipping?.city].filter(Boolean).join(", ")}`],
+  ["Total", shopMoney(o, o.totalCents)],
+];
+
+function shopOrderReceived({ order: o }) {
+  const free = o.status === "paid";
+  return {
+    subject: `We received your order ${o.reference}`,
+    html: layout({
+      preheader: `Order ${o.reference} - ${shopMoney(o, o.totalCents)}`,
+      heading: "Order received",
+      bodyHtml: `<p>Hi ${esc(o.contactName)}, thanks for your order. ${free ? "We're getting it ready." : "Your items are reserved for you. We'll email an invoice to pay by bank transfer, and start preparing your order as soon as the payment is confirmed."}</p>${detailsTable(shopRows(o))}<p style="font-size:13px;color:#64748b">To check on your order you'll need this reference and the email or phone number you ordered with.</p>`,
+      cta: { label: "View your order", href: shopLink(o) },
+    }),
+    text: `Order ${o.reference} received. ${shopLink(o)}`,
+  };
+}
+
+function managerNewShopOrder({ order: o }) {
+  return {
+    subject: `New shop order ${o.reference} - ${shopMoney(o, o.totalCents)}`,
+    html: layout({
+      preheader: `${o.contactName} ordered ${o.itemCount} item${o.itemCount === 1 ? "" : "s"}.`,
+      heading: "New shop order",
+      bodyHtml: detailsTable([...shopRows(o), ["Customer", o.contactName], ["Email", o.contactEmail], ["Phone", o.contactPhone]]),
+      cta: { label: "Open order", href: `${shopManagerUrl()}/orders/${o.id}` },
+    }),
+    text: `New shop order ${o.reference}. ${shopManagerUrl()}/orders/${o.id}`,
+  };
+}
+
+function shopOrderInvoice({ order: o }) {
+  return {
+    subject: `Invoice ${o.invoice.number} for order ${o.reference}`,
+    html: layout({
+      preheader: `Invoice ${o.invoice.number} - ${shopMoney(o, o.totalCents)}`,
+      heading: "Your invoice is ready",
+      bodyHtml: `<p>Hi ${esc(o.contactName)}, your invoice is attached as a PDF. Please pay by bank transfer using the details on it and quote the invoice number. We'll start preparing your order as soon as the payment is confirmed.</p>${detailsTable([["Invoice", o.invoice.number], ...shopRows(o), ["Due date", o.invoice.dueDate]])}`,
+      cta: { label: "View your order", href: shopLink(o) },
+    }),
+    text: `Invoice ${o.invoice.number} (${shopMoney(o, o.totalCents)}) for order ${o.reference} is attached. ${shopLink(o)}`,
+  };
+}
+
+function shopOrderStatus({ order: o, reason, settings }) {
+  const pickup = o.deliveryMethod === "pickup";
+  const copy = {
+    paid: ["Payment received", "We've received your payment and are preparing your order."],
+    shipped: pickup
+      ? ["Ready for pickup", `Your order is ready to collect.${settings?.pickupAddress ? ` Pickup address: ${settings.pickupAddress}.` : ""}${settings?.pickupInstructions ? ` ${settings.pickupInstructions}` : ""}`]
+      : ["On its way", `Your order has been sent out.${o.trackingInfo ? ` Tracking details: ${o.trackingInfo}.` : ""}`],
+    completed: ["Order complete", "Your order is complete. Thank you for shopping with Sportinuity."],
+    cancelled: ["Order cancelled", "Your order has been cancelled."],
+  }[o.status];
+  if (!copy) return null;
+  return {
+    subject: `${copy[0]}: order ${o.reference}`,
+    html: layout({
+      preheader: `${copy[0]} - order ${o.reference}`,
+      heading: copy[0],
+      bodyHtml: `<p>Hi ${esc(o.contactName)}, ${esc(copy[1])}</p>${o.status === "cancelled" && reason ? `<p><strong>Note:</strong> ${esc(reason)}</p>` : ""}${detailsTable(shopRows(o))}`,
+      cta: { label: "View your order", href: shopLink(o) },
+    }),
+    text: `${copy[0]}: order ${o.reference}. ${shopLink(o)}`,
+  };
+}
+
 const eventRows = (e) => [
   ["Event", e.title],
   ["Dates", e.startDate === e.endDate ? e.startDate : `${e.startDate} to ${e.endDate}`],
@@ -493,7 +568,136 @@ function organiserEventReviewed({ event: e, outcome, note }) {
   };
 }
 
+// ---- Vendors
+const vendorUrl = () => (process.env.VENDOR_APP_URL || "http://localhost:3004").replace(/\/$/, "");
+
+function vendorApplicationReceived({ vendor: v }) {
+  return {
+    subject: "We received your seller application",
+    html: layout({
+      preheader: `Thanks for applying to sell on Sportinuity.`,
+      heading: "Application received",
+      bodyHtml: `<p>Thanks for applying to sell on the Sportinuity shop with <strong>${esc(v.name)}</strong>. Our team will review your application and email you once there is a decision. You can sign in to your seller portal at any time to check the status.</p>`,
+      cta: { label: "Open seller portal", href: vendorUrl() },
+    }),
+    text: `We received your seller application for ${v.name}. ${vendorUrl()}`,
+  };
+}
+
+function managerNewVendor({ vendor: v }) {
+  return {
+    subject: `New seller application: ${v.name}`,
+    html: layout({
+      preheader: `${v.name} applied to sell on the shop.`,
+      heading: "A seller applied",
+      bodyHtml: detailsTable([["Business", v.name], ["Contact", `${v.contactName} (${v.contactEmail})`], ["Phone", v.contactPhone || "-"], ["Location", [v.city, v.country].filter(Boolean).join(", ") || "-"], ["Website", v.websiteUrl || "-"]]),
+      cta: { label: "Review application", href: `${shopManagerUrl()}/vendors/${v.id}` },
+    }),
+    text: `${v.name} applied to sell on the shop. ${shopManagerUrl()}/vendors/${v.id}`,
+  };
+}
+
+function vendorStatus({ vendor: v, outcome, note }) {
+  const copy = {
+    approved: ["You're approved to sell", "Your seller application was approved. You can now add products; each new product is checked by our team before it goes live."],
+    rejected: ["About your seller application", "We aren't able to approve your seller application right now."],
+    suspended: ["Your seller account is paused", "Your seller account has been paused and your products are hidden from the shop until further notice."],
+    reinstated: ["Your seller account is active again", "Your seller account is active again and your published products are visible in the shop."],
+  }[outcome];
+  if (!copy) return null;
+  return {
+    subject: `${copy[0]} - ${v.name}`,
+    html: layout({
+      preheader: copy[1],
+      heading: copy[0],
+      bodyHtml: `<p>${esc(copy[1])}</p>${note ? `<p><strong>Note from our team:</strong> ${esc(note)}</p>` : ""}`,
+      cta: { label: "Open seller portal", href: vendorUrl() },
+    }),
+    text: `${copy[0]}. ${copy[1]}${note ? ` Note: ${note}` : ""} ${vendorUrl()}`,
+  };
+}
+
+function managerProductSubmitted({ product: p, vendor: v }) {
+  return {
+    subject: `Product submitted for review: ${p.name}`,
+    html: layout({
+      preheader: `${v.name} submitted ${p.name}.`,
+      heading: "A product needs review",
+      bodyHtml: detailsTable([["Product", p.name], ["Seller", v.name], ["Variants", String(p.variants.length)]]),
+      cta: { label: "Review product", href: `${shopManagerUrl()}/products/${p.id}` },
+    }),
+    text: `${v.name} submitted ${p.name} for review. ${shopManagerUrl()}/products/${p.id}`,
+  };
+}
+
+function vendorProductReviewed({ product: p, outcome, note }) {
+  const live = outcome === "published";
+  return {
+    subject: live ? `Your product is live: ${p.name}` : `Changes needed: ${p.name}`,
+    html: layout({
+      preheader: live ? `${p.name} is now in the shop.` : `Please update ${p.name} and submit it again.`,
+      heading: live ? "Your product is live" : "Changes needed before we can publish",
+      bodyHtml: `<p>${live ? "We approved your product and it is now in the Sportinuity shop." : "We reviewed your product and need a few changes before it can go live. Update it and submit it again."}</p>${note ? `<p><strong>Note from our team:</strong> ${esc(note)}</p>` : ""}`,
+      cta: { label: "Open seller portal", href: vendorUrl() },
+    }),
+    text: `${live ? "Your product is live" : "Changes needed"}: ${p.name}. ${vendorUrl()}`,
+  };
+}
+
+function shopShipmentShipped({ order: o, shipment: sh }) {
+  const pickup = o.deliveryMethod === "pickup";
+  return {
+    subject: `${pickup ? "Ready" : "On its way"}: ${sh.sellerName} items from order ${o.reference}`,
+    html: layout({
+      preheader: `Part of order ${o.reference} has been sent.`,
+      heading: "Part of your order is on its way",
+      bodyHtml: `<p>Hi ${esc(o.contactName)}, the items sold by <strong>${esc(sh.sellerName)}</strong> in your order have been sent.${sh.trackingInfo ? ` Tracking details: ${esc(sh.trackingInfo)}.` : ""}</p>${detailsTable([["Order", o.reference], ["Shipment", sh.reference], ["Items", o.items.filter((i) => i.shipmentId === sh.id).map((i) => `${i.quantity} x ${i.productName} (${i.variantName})`).join("; ")]])}`,
+      cta: { label: "View your order", href: shopLink(o) },
+    }),
+    text: `Part of order ${o.reference} (${sh.sellerName}) is on its way.${sh.trackingInfo ? ` Tracking: ${sh.trackingInfo}.` : ""} ${shopLink(o)}`,
+  };
+}
+
+function vendorShipmentToSend({ vendor: v, order: o, shipment: sh }) {
+  return {
+    subject: `New order to send: ${sh.reference}`,
+    html: layout({
+      preheader: `${o.reference} is paid. Please send your items.`,
+      heading: "An order is ready for you to send",
+      bodyHtml: `<p>The customer has paid, so you can send these items now. Add the tracking details in your seller portal once they're on their way.</p>${detailsTable([["Shipment", sh.reference], ["Items", o.items.filter((i) => i.shipmentId === sh.id).map((i) => `${i.quantity} x ${i.productName} (${i.variantName})`).join("; ")]])}`,
+      cta: { label: "Open orders", href: `${vendorUrl()}/orders/${sh.id}` },
+    }),
+    text: `New order to send: ${sh.reference}. ${vendorUrl()}/orders/${sh.id}`,
+  };
+}
+
+function vendorPayoutRecorded({ vendor: v, payout: p }) {
+  const money = `${(Number(p.amountCents) / 100).toLocaleString("en", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${p.currency}`;
+  return {
+    subject: `Payout ${p.reference}: ${money}`,
+    html: layout({
+      preheader: `We've paid out ${money}.`,
+      heading: "We've sent you a payout",
+      bodyHtml: `<p>Hi ${esc(v.contactName)}, a payout has been recorded for your seller account.</p>${detailsTable([["Payout", p.reference], ["Amount", money], ["Date", p.paidOn], ["Method", p.method || "-"], ["Payment reference", p.paymentReference || "-"]])}`,
+      cta: { label: "See your earnings", href: `${vendorUrl()}/earnings` },
+    }),
+    text: `Payout ${p.reference}: ${money}. ${vendorUrl()}/earnings`,
+  };
+}
+
 module.exports = {
+  shopShipmentShipped,
+  vendorShipmentToSend,
+  vendorPayoutRecorded,
+  vendorApplicationReceived,
+  managerNewVendor,
+  vendorStatus,
+  managerProductSubmitted,
+  vendorProductReviewed,
+  shopOrderReceived,
+  managerNewShopOrder,
+  shopOrderInvoice,
+  shopOrderStatus,
   organiserWelcome,
   managerEventSubmitted,
   organiserEventReviewed,
