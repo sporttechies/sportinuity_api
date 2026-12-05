@@ -118,7 +118,7 @@ const price = wrap(async (req, res) => {
 });
 
 const order = wrap(async (req, res) => {
-  const id = await orders.createOrder(orders.createBody.parse(req.body), { online: true });
+  const id = await orders.createOrder(orders.createBody.parse(req.body), { online: true, customerId: req.customerAccountId ?? null });
   const full = await orders.load(id);
   notify.shopOrderCreated(full);
   if (full.status === "paid") notify.vendorShipmentsPaid(full);
@@ -158,4 +158,4 @@ const lookupInvoice = wrap(async (req, res) => {
   orders.sendPdf(res, await orders.buildInvoicePdf(id));
 });
 
-module.exports = { categories, products, product, vendor, settings, price, order, lookup, lookupInvoice };
+module.exports = { publicOrder, findOwned, categories, products, product, vendor, settings, price, order, lookup, lookupInvoice };
