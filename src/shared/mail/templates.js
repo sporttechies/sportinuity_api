@@ -685,7 +685,44 @@ function vendorPayoutRecorded({ vendor: v, payout: p }) {
   };
 }
 
+// ---- Account security -------------------------------------------------------------
+const appBase = { customer: () => (process.env.SHOP_APP_URL || "http://localhost:3003").replace(/\/$/, ""), vendor: () => (process.env.VENDOR_APP_URL || "http://localhost:3004").replace(/\/$/, ""), team: () => publicUrl() };
+const securityLink = (audience, kind, token) => {
+  const path = { customer: { verify: "/account/verify-email", reset: "/account/reset-password" }, vendor: { verify: "/verify-email", reset: "/reset-password" }, team: { verify: "/verify-email", reset: "/reset-password" } }[audience][kind];
+  return `${appBase[audience]()}${path}?token=${encodeURIComponent(token)}`;
+};
+
+function verifyEmail({ name, url }) {
+  return {
+    subject: "Confirm your email address",
+    html: layout({
+      preheader: "One quick step to confirm your email.",
+      heading: `Confirm your email, ${name}`,
+      bodyHtml: `<p>Please confirm this is your email address so we can reach you about your account. The link works for 3 days.</p><p style="color:#5b6b78;font-size:13px">If you didn't create an account, you can ignore this email.</p>`,
+      cta: { label: "Confirm my email", href: url },
+    }),
+    text: `Confirm your email: ${url}\n\nThe link works for 3 days. If you didn't create an account, ignore this email.`,
+  };
+}
+
+function passwordReset({ name, url }) {
+  return {
+    subject: "Reset your password",
+    html: layout({
+      preheader: "Use this link to choose a new password.",
+      heading: `Reset your password, ${name}`,
+      bodyHtml: `<p>We got a request to reset your password. Use the button below to choose a new one. The link works for 1 hour and can be used once.</p><p style="color:#5b6b78;font-size:13px">If you didn't ask for this, you can ignore this email. Your password won't change.</p>`,
+      cta: { label: "Choose a new password", href: url },
+    }),
+    text: `Reset your password: ${url}\n\nThe link works for 1 hour. If you didn't ask for this, ignore this email.`,
+  };
+}
+
+
 module.exports = {
+  securityLink,
+  verifyEmail,
+  passwordReset,
   shopShipmentShipped,
   vendorShipmentToSend,
   vendorPayoutRecorded,

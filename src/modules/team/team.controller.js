@@ -158,6 +158,7 @@ async function getRequest(req, res, next) {
 
 async function createRequest(req, res, next) {
   try {
+    if (!req.user.emailVerified) throw new HttpError(403, "Please confirm your email address before submitting a request. We sent you a link when you registered.", "email_unverified");
     const input = schemas.createRequest.parse(req.body);
     const reference = await logistics.createRequest({
       ...input,

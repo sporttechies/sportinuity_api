@@ -9,10 +9,13 @@ const { HttpError } = require("../../shared/http-error");
 const { signToken, requireRole } = require("../../shared/middleware/auth");
 const orders = require("./orders.controller");
 const pub = require("./public.controller");
+const notify = require("../../shared/mail/notify");
+const { verifyGoogleCredential } = require("../../shared/google-auth");
+const { linkGuestOrders } = require("../auth/account-security.controller");
 
 const { wrap, opt, uuid } = orders;
 const tokenFor = (a) => signToken({ sub: a.id, email: a.email, role: "customer" }, "30d");
-const userOut = (a, c) => ({ id: a.id, email: a.email, name: a.name, phone: c.phone });
+const userOut = (a, c) => ({ id: a.id, email: a.email, name: a.name, phone: c.phone, emailVerified: !!a.email_verified_at || a.emailVerified === true, hasPassword: a.password_set !== false });
 
 const registerBody = z.object({
   name: z.string().trim().min(2, "Enter your name").max(120),
@@ -30,7 +33,7 @@ const register = wrap(async (req, res) => {
   let account, customer;
   try {
     await client.query("BEGIN");
-    account = (await client.query(`INSERT INTO auth_accounts (email, display_name, password_hash, account_type) VALUES ($1,$2,$3,'customer') RETURNING id, email, display_name AS name`, [b.email, b.name, hash])).rows[0];
+    account = (await client.query(`INSERT INTO auth_accounts (email, display_name, password_hash, account_type) VALUES ($1,$2,$3,'customer') RETURNING id, email, display_name AS name, email_verified_at`, [b.email, b.name, hash])).rows[0];
     customer = (await client.query(`INSERT INTO shop_customers (auth_account_id, phone) VALUES ($1,$2) RETURNING *`, [account.id, b.phone ?? null])).rows[0];
     await client.query("COMMIT");
   } catch (e) {
@@ -38,16 +41,50 @@ const register = wrap(async (req, res) => {
     if (e.code === "23505") throw new HttpError(409, "An account already exists for this email. Try signing in.");
     throw e;
   } finally { client.release(); }
+  notify.sendVerification({ ...account, account_type: "customer" });
   res.status(201).json({ user: userOut(account, customer), token: tokenFor(account) });
 });
 
 const login = wrap(async (req, res) => {
   const b = loginBody.parse(req.body);
   const r = (await query(
-    `SELECT a.id, a.email, a.password_hash, a.display_name AS name, a.account_status, c.phone
+    `SELECT a.id, a.email, a.password_hash, a.display_name AS name, a.account_status, a.email_verified_at, a.password_set, c.phone
        FROM auth_accounts a JOIN shop_customers c ON c.auth_account_id = a.id WHERE lower(a.email) = lower($1) AND a.account_type = 'customer'`, [b.email])).rows[0];
   if (!r || r.account_status !== "active" || !(await bcrypt.compare(b.password, r.password_hash))) return res.status(401).json({ message: "Invalid email or password" });
   res.json({ user: userOut(r, r), token: tokenFor(r) });
+});
+
+const googleConfig = (_req, res) => res.json({ clientId: process.env.GOOGLE_CLIENT_ID || null });
+const googleBody = z.object({ credential: z.string().min(20).max(8000) });
+/** Sign in or sign up with a Google ID token. Links to an existing customer with the same (Google-verified) email. */
+const google = wrap(async (req, res) => {
+  const { credential } = googleBody.parse(req.body);
+  const g = await verifyGoogleCredential(credential);
+  const client = await pool.connect();
+  let account, isNew = false;
+  try {
+    await client.query("BEGIN");
+    const byId = (await client.query(`SELECT a.* FROM auth_identities i JOIN auth_accounts a ON a.id = i.account_id WHERE i.provider = 'google' AND i.provider_user_id = $1`, [g.sub])).rows[0];
+    if (byId) account = byId;
+    else {
+      const byEmail = (await client.query(`SELECT * FROM auth_accounts WHERE lower(email) = $1 FOR UPDATE`, [g.email])).rows[0];
+      if (byEmail && byEmail.account_type !== "customer") throw new HttpError(409, "That email belongs to a different kind of Sportinuity account, so it can't be used for the shop.");
+      if (byEmail) {
+        account = byEmail;
+        await client.query(`UPDATE auth_accounts SET email_verified_at = COALESCE(email_verified_at, now()) WHERE id = $1`, [account.id]);
+      } else {
+        isNew = true;
+        account = (await client.query(`INSERT INTO auth_accounts (email, display_name, password_hash, account_type, email_verified_at, password_set) VALUES ($1,$2,$3,'customer', now(), false) RETURNING *`, [g.email, g.name, await bcrypt.hash(require("crypto").randomBytes(32).toString("hex"), 10)])).rows[0];
+      }
+      await client.query(`INSERT INTO shop_customers (auth_account_id) VALUES ($1) ON CONFLICT (auth_account_id) DO NOTHING`, [account.id]);
+      await client.query(`INSERT INTO auth_identities (account_id, provider, provider_user_id, email) VALUES ($1,'google',$2,$3) ON CONFLICT (account_id, provider) DO NOTHING`, [account.id, g.sub, g.email]);
+    }
+    if (account.account_type !== "customer" || account.account_status !== "active") throw new HttpError(401, "This account can't sign in.");
+    await client.query("COMMIT");
+  } catch (e) { await client.query("ROLLBACK"); throw e; } finally { client.release(); }
+  await linkGuestOrders(account.id, account.email);
+  const c = (await query(`SELECT phone FROM shop_customers WHERE auth_account_id = $1`, [account.id])).rows[0];
+  res.status(isNew ? 201 : 200).json({ user: userOut({ id: account.id, email: account.email, name: account.display_name, email_verified_at: account.email_verified_at || new Date(), password_set: account.password_set }, c), token: tokenFor({ id: account.id, email: account.email }), isNew });
 });
 
 /** Requires a signed-in customer and loads their shop profile into req.customer. */
@@ -73,20 +110,21 @@ const optionalCustomer = async (req, _res, next) => {
   next();
 };
 
-const me = wrap(async (req, res) => res.json({ user: userOut({ id: req.user.id, email: req.user.email, name: req.user.name }, req.customer) }));
+const me = wrap(async (req, res) => res.json({ user: userOut({ id: req.user.id, email: req.user.email, name: req.user.name, emailVerified: req.user.emailVerified, password_set: req.user.passwordSet }, req.customer) }));
 const profileBody = z.object({ name: z.string().trim().min(2).max(120), phone: opt(40) });
 const profilePatch = wrap(async (req, res) => {
   const b = profileBody.parse(req.body);
   await query(`UPDATE auth_accounts SET display_name = $2 WHERE id = $1`, [req.user.id, b.name]);
   const c = (await query(`UPDATE shop_customers SET phone = $2, updated_at = now() WHERE id = $1 RETURNING *`, [req.customer.id, b.phone ?? null])).rows[0];
-  res.json({ user: userOut({ id: req.user.id, email: req.user.email, name: b.name }, c) });
+  res.json({ user: userOut({ id: req.user.id, email: req.user.email, name: b.name, emailVerified: req.user.emailVerified, password_set: req.user.passwordSet }, c) });
 });
-const passwordBody = z.object({ currentPassword: z.string().min(1).max(128), newPassword: z.string().min(8, "Use at least 8 characters").max(128) });
+const passwordBody = z.object({ currentPassword: z.string().max(128).optional(), newPassword: z.string().min(8, "Use at least 8 characters").max(128) });
 const password = wrap(async (req, res) => {
   const b = passwordBody.parse(req.body);
-  const r = (await query(`SELECT password_hash FROM auth_accounts WHERE id = $1`, [req.user.id])).rows[0];
-  if (!(await bcrypt.compare(b.currentPassword, r.password_hash))) throw new HttpError(400, "Your current password isn't right");
-  await query(`UPDATE auth_accounts SET password_hash = $2 WHERE id = $1`, [req.user.id, await bcrypt.hash(b.newPassword, 12)]);
+  const r = (await query(`SELECT password_hash, password_set FROM auth_accounts WHERE id = $1`, [req.user.id])).rows[0];
+  // People who joined with Google have no password yet, so they can just set one.
+  if (r.password_set && !(await bcrypt.compare(b.currentPassword || "", r.password_hash))) throw new HttpError(400, "Your current password isn't right");
+  await query(`UPDATE auth_accounts SET password_hash = $2, password_set = true WHERE id = $1`, [req.user.id, await bcrypt.hash(b.newPassword, 12)]);
   res.json({ ok: true });
 });
 
@@ -165,4 +203,4 @@ const orderClaim = wrap(async (req, res) => {
   res.json({ reference: b.reference });
 });
 
-module.exports = { register, login, customerOnly, optionalCustomer, me, profilePatch, password, addrList, addrCreate, addrUpdate, addrRemove, orderList, orderGet, orderInvoice, orderClaim };
+module.exports = { google, googleConfig, register, login, customerOnly, optionalCustomer, me, profilePatch, password, addrList, addrCreate, addrUpdate, addrRemove, orderList, orderGet, orderInvoice, orderClaim };

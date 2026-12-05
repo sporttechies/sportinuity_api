@@ -14,7 +14,7 @@ async function sendMail({ to, subject, html, text, attachments, replyTo }) {
     console.log(`[mail] RESEND_API_KEY not set - skipped "${subject}" to ${recipients.join(", ")}`);
     return { skipped: "no api key" };
   }
-  const response = await fetch("https://api.resend.com/emails", {
+  const response = await fetch(process.env.RESEND_API_URL || "https://api.resend.com/emails", {
     method: "POST",
     headers: {
       Authorization: `Bearer ${key}`,

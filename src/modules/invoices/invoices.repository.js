@@ -52,7 +52,10 @@ async function saveSettings(patch) {
     sets.push(`${column} = $${values.length}`);
   }
   if (sets.length)
-    await query(`UPDATE billing_settings SET ${sets.join(", ")}, updated_at = now() WHERE id`, values);
+    await query(
+      `UPDATE billing_settings SET ${sets.join(", ")}, updated_at = now() WHERE id`,
+      values,
+    );
   return getSettings();
 }
 
@@ -89,7 +92,13 @@ async function listForRequest(requestId, { teamVisibleOnly = false } = {}) {
   return attachItems(rows);
 }
 
-async function listInvoices({ status, q, teamProfileId, limit = 25, offset = 0 }) {
+async function listInvoices({
+  status,
+  q,
+  teamProfileId,
+  limit = 25,
+  offset = 0,
+}) {
   const values = [];
   const where = [];
   if (status) {
@@ -101,7 +110,11 @@ async function listInvoices({ status, q, teamProfileId, limit = 25, offset = 0 }
     where.push(`i.team_profile_id = $${values.length}`);
   }
   if (q) {
-    values.push(`%${String(q).trim().replace(/[\\%_]/g, (c) => `\\${c}`)}%`);
+    values.push(
+      `%${String(q)
+        .trim()
+        .replace(/[\\%_]/g, (c) => `\\${c}`)}%`,
+    );
     where.push(
       `(i.invoice_number ILIKE $${values.length} OR lr.reference ILIKE $${values.length} OR tp.name ILIKE $${values.length})`,
     );
@@ -127,12 +140,27 @@ async function insertItems(client, invoiceId, items, totals) {
     await client.query(
       `INSERT INTO invoice_items (invoice_id, position, description, quantity, unit_price, line_total)
        VALUES ($1,$2,$3,$4,$5,$6)`,
-      [invoiceId, i + 1, items[i].description, items[i].quantity, items[i].unitPrice, totals.lineTotals[i]],
+      [
+        invoiceId,
+        i + 1,
+        items[i].description,
+        items[i].quantity,
+        items[i].unitPrice,
+        totals.lineTotals[i],
+      ],
     );
   }
 }
 
-async function createDraft({ request, actor, currency, taxRate, dueDate, notes, items }) {
+async function createDraft({
+  request,
+  actor,
+  currency,
+  taxRate,
+  dueDate,
+  notes,
+  items,
+}) {
   const totals = calculate(items, taxRate);
   const client = await pool.connect();
   try {
@@ -141,8 +169,18 @@ async function createDraft({ request, actor, currency, taxRate, dueDate, notes, 
       `INSERT INTO invoices (logistics_request_id, team_profile_id, currency, tax_rate,
                              subtotal, tax_amount, total, notes, due_date, created_by)
        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id`,
-      [request.id, request.team_profile_id, currency, taxRate, totals.subtotal,
-       totals.taxAmount, totals.total, notes || null, dueDate || null, actor.id],
+      [
+        request.id,
+        request.team_profile_id,
+        currency,
+        taxRate,
+        totals.subtotal,
+        totals.taxAmount,
+        totals.total,
+        notes || null,
+        dueDate || null,
+        actor.id,
+      ],
     );
     await insertItems(client, rows[0].id, items, totals);
     await client.query("COMMIT");
@@ -156,18 +194,30 @@ async function createDraft({ request, actor, currency, taxRate, dueDate, notes, 
 }
 
 async function lockDraft(client, id) {
-  const { rows } = await client.query(`SELECT status FROM invoices WHERE id = $1 FOR UPDATE`, [id]);
+  const { rows } = await client.query(
+    `SELECT status FROM invoices WHERE id = $1 FOR UPDATE`,
+    [id],
+  );
   if (!rows[0]) throw new HttpError(404, "Invoice not found");
   if (rows[0].status !== "draft")
-    throw new HttpError(409, "Only a draft invoice can be changed. Void it and create a new one instead.");
+    throw new HttpError(
+      409,
+      "Only a draft invoice can be changed. Void it and create a new one instead.",
+    );
 }
 
-async function updateDraft(id, { currency, taxRate, dueDate, notes, items }, current) {
-  const nextItems = items ?? current.items.map((item) => ({
-    description: item.description,
-    quantity: Number(item.quantity),
-    unitPrice: Number(item.unit_price),
-  }));
+async function updateDraft(
+  id,
+  { currency, taxRate, dueDate, notes, items },
+  current,
+) {
+  const nextItems =
+    items ??
+    current.items.map((item) => ({
+      description: item.description,
+      quantity: Number(item.quantity),
+      unitPrice: Number(item.unit_price),
+    }));
   const nextTax = taxRate ?? Number(current.tax_rate);
   const totals = calculate(nextItems, nextTax);
   const client = await pool.connect();
@@ -177,9 +227,16 @@ async function updateDraft(id, { currency, taxRate, dueDate, notes, items }, cur
     await client.query(
       `UPDATE invoices SET currency = $2, tax_rate = $3, subtotal = $4, tax_amount = $5, total = $6,
               notes = $7, due_date = $8, updated_at = now() WHERE id = $1`,
-      [id, currency ?? current.currency, nextTax, totals.subtotal, totals.taxAmount, totals.total,
-       notes === undefined ? current.notes : notes || null,
-       dueDate === undefined ? current.due_date : dueDate || null],
+      [
+        id,
+        currency ?? current.currency,
+        nextTax,
+        totals.subtotal,
+        totals.taxAmount,
+        totals.total,
+        notes === undefined ? current.notes : notes || null,
+        dueDate === undefined ? current.due_date : dueDate || null,
+      ],
     );
     await client.query(`DELETE FROM invoice_items WHERE invoice_id = $1`, [id]);
     await insertItems(client, id, nextItems, totals);
@@ -223,12 +280,17 @@ async function issue(id, { settings, actor }) {
     );
     const row = rows[0];
     if (!row) throw new HttpError(404, "Invoice not found");
-    if (row.status === "void") throw new HttpError(409, "A voided invoice can't be issued");
+    if (row.status === "void")
+      throw new HttpError(409, "A voided invoice can't be issued");
     if (row.status === "issued" || row.status === "paid") {
       await client.query("COMMIT");
       return false; // already issued: nothing to do (used by "resend")
     }
-    if (Number(row.total) <= 0) throw new HttpError(400, "An invoice needs a total above zero before it can be issued");
+    if (Number(row.total) <= 0)
+      throw new HttpError(
+        400,
+        "An invoice needs a total above zero before it can be issued",
+      );
 
     const year = new Date().getUTCFullYear();
     const counter = await client.query(
@@ -268,7 +330,10 @@ async function issue(id, { settings, actor }) {
       [id, number, settings.payment_terms_days, JSON.stringify(snapshot)],
     );
     if (!updated.rows.length)
-      throw new HttpError(400, "The due date is in the past. Change it before issuing.");
+      throw new HttpError(
+        400,
+        "The due date is in the past. Change it before issuing.",
+      );
     await client.query(
       `INSERT INTO request_events (logistics_request_id, actor_account_id, actor_role, action, note)
        VALUES ($1,$2,'manager','invoice_issued',$3)`,
@@ -301,9 +366,11 @@ async function voidInvoice(id, { reason, actor }) {
     if (row.status !== "issued")
       throw new HttpError(
         409,
-        row.status === "void" ? "This invoice is already void"
-          : row.status === "paid" ? "A paid invoice can't be voided. Mark it unpaid first."
-          : "Delete a draft instead of voiding it",
+        row.status === "void"
+          ? "This invoice is already void"
+          : row.status === "paid"
+            ? "A paid invoice can't be voided. Mark it unpaid first."
+            : "Delete a draft instead of voiding it",
       );
     await client.query(
       `UPDATE invoices SET status = 'void', voided_at = now(), void_reason = $2, updated_at = now() WHERE id = $1`,
@@ -312,7 +379,11 @@ async function voidInvoice(id, { reason, actor }) {
     await client.query(
       `INSERT INTO request_events (logistics_request_id, actor_account_id, actor_role, action, note)
        VALUES ($1,$2,'manager','invoice_voided',$3)`,
-      [row.logistics_request_id, actor.id, `Invoice ${row.invoice_number} voided: ${reason}`],
+      [
+        row.logistics_request_id,
+        actor.id,
+        `Invoice ${row.invoice_number} voided: ${reason}`,
+      ],
     );
     await client.query("COMMIT");
   } catch (error) {
@@ -350,7 +421,12 @@ async function setPaid(id, { paid, actor }) {
       return false;
     }
     if (row.status !== from)
-      throw new HttpError(409, paid ? "Only an issued invoice can be marked paid" : "This invoice isn't marked paid");
+      throw new HttpError(
+        409,
+        paid
+          ? "Only an issued invoice can be marked paid"
+          : "This invoice isn't marked paid",
+      );
     await client.query(
       `UPDATE invoices SET status = $2, paid_at = ${paid ? "now()" : "NULL"}, updated_at = now() WHERE id = $1`,
       [id, paid ? "paid" : "issued"],
@@ -358,8 +434,12 @@ async function setPaid(id, { paid, actor }) {
     await client.query(
       `INSERT INTO request_events (logistics_request_id, actor_account_id, actor_role, action, note)
        VALUES ($1,$2,'manager',$3,$4)`,
-      [row.logistics_request_id, actor.id, paid ? "invoice_paid" : "invoice_unpaid",
-       `Invoice ${row.invoice_number} marked ${paid ? "paid" : "unpaid"}`],
+      [
+        row.logistics_request_id,
+        actor.id,
+        paid ? "invoice_paid" : "invoice_unpaid",
+        `Invoice ${row.invoice_number} marked ${paid ? "paid" : "unpaid"}`,
+      ],
     );
     await client.query("COMMIT");
     return true;
@@ -372,7 +452,17 @@ async function setPaid(id, { paid, actor }) {
 }
 
 module.exports = {
-  travellerClasses, setPaid,
-  getSettings, saveSettings, getInvoice, listForRequest, listInvoices,
-  createDraft, updateDraft, deleteDraft, issue, markEmailed, voidInvoice,
+  travellerClasses,
+  setPaid,
+  getSettings,
+  saveSettings,
+  getInvoice,
+  listForRequest,
+  listInvoices,
+  createDraft,
+  updateDraft,
+  deleteDraft,
+  issue,
+  markEmailed,
+  voidInvoice,
 };

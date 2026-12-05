@@ -34,6 +34,28 @@ async function run(label, job) {
   }
 }
 
+// ---- Account security (verification and password reset) --------------------------
+const { issue } = require("../email-tokens");
+const AUDIENCE = { customer: "customer", vendor: "vendor", team_admin: "team" };
+
+/** Emails a "confirm your email" link. Never throws. */
+function sendVerification(account) {
+  return run("sendVerification", async () => {
+    const audience = AUDIENCE[account.account_type || account.role];
+    if (!audience) return;
+    const token = await issue(account.id, "verify_email");
+    sendMailSafe({ to: account.email, ...templates.verifyEmail({ name: account.name, url: templates.securityLink(audience, "verify", token) }) });
+  });
+}
+function sendPasswordReset(account) {
+  return run("sendPasswordReset", async () => {
+    const audience = AUDIENCE[account.account_type];
+    if (!audience) return;
+    const token = await issue(account.id, "reset_password");
+    sendMailSafe({ to: account.email, ...templates.passwordReset({ name: account.name, url: templates.securityLink(audience, "reset", token) }) });
+  });
+}
+
 function teamRegistered({ team, admin }) {
   return run("teamRegistered", async () => {
     const welcome = templates.teamWelcome({
@@ -282,6 +304,8 @@ function vendorPayout(payout) {
 }
 
 module.exports = {
+  sendVerification,
+  sendPasswordReset,
   shopShipmentShipped,
   vendorShipmentsPaid,
   vendorPayout,

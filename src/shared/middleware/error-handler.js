@@ -14,8 +14,8 @@ function errorHandler(error, _req, res, _next) {
       })),
     });
   }
-  if (error.status && error.status >= 400 && error.status < 500)
-    return res.status(error.status).json({ message: error.message, ...(error.details ? { details: error.details } : {}) });
+  if (error.status && error.status >= 400 && (error.status < 500 || error.status === 503))
+    return res.status(error.status).json({ message: error.message, ...(error.errorCode ? { code: error.errorCode } : {}), ...(error.details ? { details: error.details } : {}) });
   if (error.code === "23505")
     return res.status(409).json({ message: "That record already exists" });
   if (error.code === "23503")

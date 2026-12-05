@@ -47,6 +47,7 @@ const teamUser = (user) => ({
   teamProfileId: user.team_profile_id,
   logoPath: logoPath(user.team_profile_id, user.logo_updated_at, user.logo_url),
   role: "team_admin",
+  emailVerified: !!user.email_verified_at,
 });
 const managerUser = (user) => ({
   id: user.id,
@@ -103,6 +104,7 @@ async function registerTeam(req, res, next) {
         );
       throw error;
     }
+    notify.sendVerification({ id: user.id, email: user.email, name: user.name, account_type: "team_admin" });
     notify.teamRegistered({
       team: user.team,
       admin: { name: user.name, email: user.email },
@@ -142,6 +144,7 @@ async function me(req, res) {
         teamProfileId: u.teamProfileId,
         logoPath: logoPath(u.teamProfileId, u.logoUpdatedAt, u.logoUrl),
         role: u.role,
+        emailVerified: u.emailVerified,
       },
     });
   res.json({ user: { id: u.id, email: u.email, name: u.name, role: u.role } });

@@ -23,7 +23,7 @@ const vendorOut = (v) => ({
 });
 const mailOut = (v) => ({ id: v.id, name: v.name, contactName: v.contact_name, contactEmail: v.contact_email, contactPhone: v.contact_phone, city: v.city, country: v.country, websiteUrl: v.website_url });
 const tokenFor = (a) => signToken({ sub: a.id, email: a.email, role: "vendor" });
-const userOut = (a, v) => ({ id: a.id, email: a.email, name: a.name, role: "vendor", vendorId: v.id, vendorName: v.name, vendorStatus: v.status });
+const userOut = (a, v) => ({ id: a.id, email: a.email, name: a.name, role: "vendor", vendorId: v.id, vendorName: v.name, vendorStatus: v.status, emailVerified: !!a.email_verified_at || a.emailVerified === true });
 
 // ---- sign-up and sign-in
 const registerBody = z.object({
@@ -49,7 +49,7 @@ const register = wrap(async (req, res) => {
   let account, vendor;
   try {
     await client.query("BEGIN");
-    account = (await client.query(`INSERT INTO auth_accounts (email, display_name, password_hash, account_type) VALUES ($1,$2,$3,'vendor') RETURNING id, email, display_name AS name`, [b.email, b.contactName, hash])).rows[0];
+    account = (await client.query(`INSERT INTO auth_accounts (email, display_name, password_hash, account_type) VALUES ($1,$2,$3,'vendor') RETURNING id, email, display_name AS name, email_verified_at`, [b.email, b.contactName, hash])).rows[0];
     const slug = await uniqueSlug("shop_vendors", b.businessName, client);
     vendor = (await client.query(
       `INSERT INTO shop_vendors (auth_account_id, slug, name, description, contact_name, contact_email, contact_phone, country, city, address, website_url, terms_agreed_at)
@@ -64,17 +64,18 @@ const register = wrap(async (req, res) => {
     client.release();
   }
   notify.vendorApplied(mailOut(vendor));
+  notify.sendVerification({ ...account, account_type: "vendor" });
   res.status(201).json({ user: userOut(account, vendor), vendor: vendorOut(vendor), token: tokenFor(account) });
 });
 
 const login = wrap(async (req, res) => {
   const b = loginBody.parse(req.body);
   const { rows } = await query(
-    `SELECT a.id AS account_id, a.email, a.password_hash, a.display_name AS account_name, a.account_status, v.*
+    `SELECT a.id AS account_id, a.email, a.password_hash, a.display_name AS account_name, a.account_status, a.email_verified_at, v.*
        FROM auth_accounts a JOIN shop_vendors v ON v.auth_account_id = a.id WHERE lower(a.email) = lower($1) AND a.account_type = 'vendor'`, [b.email]);
   const r = rows[0];
   if (!r || r.account_status !== "active" || !(await bcrypt.compare(b.password, r.password_hash))) return res.status(401).json({ message: "Invalid email or password" });
-  const acc = { id: r.account_id, email: r.email, name: r.account_name };
+  const acc = { id: r.account_id, email: r.email, name: r.account_name, email_verified_at: r.email_verified_at };
   res.json({ user: userOut(acc, r), vendor: vendorOut(r), token: tokenFor(acc) });
 });
 
@@ -126,7 +127,7 @@ const stripTeamFields = (req, _res, next) => {
 };
 
 // ---- profile
-const me = wrap(async (req, res) => res.json({ user: userOut({ id: req.user.id, email: req.user.email, name: req.user.name }, req.vendor), vendor: vendorOut(req.vendor) }));
+const me = wrap(async (req, res) => res.json({ user: userOut({ id: req.user.id, email: req.user.email, name: req.user.name, emailVerified: req.user.emailVerified }, req.vendor), vendor: vendorOut(req.vendor) }));
 const profileBody = z.object({
   name: z.string().trim().min(2).max(120),
   description: opt(2000),
@@ -178,6 +179,7 @@ const transition = wrap(async (req, res) => {
   const [from, to] = rules[action];
   if (p.status !== from) throw new HttpError(409, `This product is ${p.status.replace("_", " ")}, so it can't be ${action === "submit" ? "submitted" : action === "withdraw" ? "withdrawn" : action === "hide" ? "hidden" : "restored"}.`);
   if (action === "submit") {
+    if (!req.user.emailVerified) throw new HttpError(403, "Please confirm your email address before submitting products. We sent you a link when you signed up.", "email_unverified");
     if (!p.variants.some((v) => v.active)) throw new HttpError(400, "Add at least one active variant with a price before submitting.");
     if (!p.images.length) throw new HttpError(400, "Add at least one photo before submitting.");
   }

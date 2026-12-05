@@ -2,7 +2,7 @@ const { pool, query } = require("../../config/db");
 
 async function findTeamAdminByEmail(email) {
   const { rows } = await query(
-    `SELECT a.id, a.email, a.password_hash, a.display_name AS name, a.account_status,
+    `SELECT a.id, a.email, a.password_hash, a.display_name AS name, a.account_status, a.email_verified_at,
             tap.team_profile_id, tp.name AS team_name, tp.logo_updated_at, tp.logo_url
        FROM auth_accounts a
        JOIN team_admin_profiles tap ON tap.auth_account_id = a.id
@@ -70,7 +70,7 @@ async function createTeamAdmin({
     const account = await client.query(
       `INSERT INTO auth_accounts (email, display_name, password_hash, account_type)
        VALUES ($1, $2, $3, 'team_admin')
-       RETURNING id, email, display_name AS name`,
+       RETURNING id, email, display_name AS name, email_verified_at`,
       [email, name, passwordHash],
     );
     await client.query(

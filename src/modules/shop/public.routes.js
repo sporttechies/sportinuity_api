@@ -20,6 +20,8 @@ router.post("/orders/lookup/invoice.pdf", lookupLimit, c.lookupInvoice);
 
 // Customer accounts (optional)
 router.post("/account/register", rateLimit({ name: "customer-register", windowMs: 60 * 60 * 1000, max: 15, message: "Too many sign-ups from this connection. Please try again later." }), cu.register);
+router.get("/account/google/config", cu.googleConfig);
+router.post("/account/google", rateLimit({ name: "customer-google", windowMs: 10 * 60 * 1000, max: 40, message: "Too many sign-in attempts. Please wait a few minutes." }), cu.google);
 router.post("/account/login", rateLimit({ name: "customer-login", windowMs: 10 * 60 * 1000, max: 30, message: "Too many sign-in attempts. Please wait a few minutes." }), cu.login);
 router.use("/account", cu.customerOnly);
 router.get("/account/me", cu.me);

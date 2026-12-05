@@ -25,7 +25,7 @@ function requireRole(...roles) {
       return res.status(401).json({ message: "Invalid or expired token" });
     }
     const { rows } = await query(
-      `SELECT a.id, a.email, a.display_name AS name, a.account_type, a.account_status,
+      `SELECT a.id, a.email, a.display_name AS name, a.account_type, a.account_status, a.email_verified_at, a.password_changed_at, a.password_set,
               tap.id AS team_admin_id, tap.team_profile_id,
               tp.name AS team_name, tp.logo_updated_at, tp.logo_url
          FROM auth_accounts a
@@ -37,6 +37,9 @@ function requireRole(...roles) {
     const account = rows[0];
     if (!account || account.account_status !== "active")
       return res.status(401).json({ message: "Session expired" });
+    // A password reset signs out every session that started before it.
+    if (account.password_changed_at && claims.iat < Math.floor(new Date(account.password_changed_at).getTime() / 1000))
+      return res.status(401).json({ message: "Session expired" });
     if (roles.length && !roles.includes(account.account_type))
       return res.status(403).json({ message: "You do not have access to this" });
     req.user = {
@@ -44,6 +47,8 @@ function requireRole(...roles) {
       email: account.email,
       name: account.name,
       role: account.account_type,
+      emailVerified: !!account.email_verified_at,
+      passwordSet: account.password_set,
       teamAdminId: account.team_admin_id,
       teamProfileId: account.team_profile_id,
       teamName: account.team_name,
