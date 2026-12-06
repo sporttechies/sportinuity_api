@@ -106,6 +106,16 @@ async function markEdited(teamId) {
   );
 }
 
+async function approveRoster(teamId, { note, reviewerId }) {
+  await query(
+    `UPDATE team_profiles
+        SET roster_status = 'approved', roster_review_note = $2, roster_reviewed_at = now(), roster_reviewed_by = $3, updated_at = now(),
+            roster_submitted_at = COALESCE(roster_submitted_at, now())
+      WHERE id = $1`,
+    [teamId, note, reviewerId],
+  );
+}
+
 async function setReview(teamId, { status, note, reviewerId }) {
   const { rows } = await query(
     `UPDATE team_profiles
@@ -117,7 +127,7 @@ async function setReview(teamId, { status, note, reviewerId }) {
 }
 
 module.exports = {
-  markEdited, setReview,
+  markEdited, setReview, approveRoster,
   listPlayers, countPlayers, getPlayer, newPlayerId, insertPlayer,
   updatePlayer, deletePlayer, getDocument, submitRoster,
 };

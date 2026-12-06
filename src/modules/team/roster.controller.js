@@ -79,28 +79,50 @@ function parseDocument(dataUrl) {
   return parseLogoDataUrl(dataUrl, { maxBytes: DOCUMENT_MAX, label: "Document" });
 }
 
+// Shared by the team's own screens and the manager's: `requirePhoto` is a team rule (managers may add
+// a player first and the photo later), and `markEdited` sends a team's approved squad back to draft
+// (a manager's edits never do, because the manager is the reviewer).
+async function createPlayer(teamId, input, { requirePhoto }) {
+  const { limit } = await teamSport(teamId);
+  if (requirePhoto && !input.photo) throw new HttpError(400, "Add the player's photo");
+  if ((await repository.countPlayers(teamId)) >= limit)
+    throw new HttpError(400, `A squad can have at most ${limit} players`);
+  const photo = input.photo ? parsePhoto(input.photo) : null;
+  const document = input.document ? parseDocument(input.document) : null;
+  const id = await repository.newPlayerId();
+  const photoUrl = photo ? await uploadPlayerPhoto(teamId, id, photo) : null;
+  await repository.insertPlayer(teamId, id, {
+    fullName: input.fullName,
+    dateOfBirth: input.dateOfBirth ?? null,
+    jerseyNumber: input.jerseyNumber ?? null,
+    position: input.position ?? null,
+    photoUrl,
+    document,
+  });
+  return serializePlayer(await repository.getPlayer(teamId, id));
+}
+
+async function changePlayer(teamId, id, input) {
+  await teamSport(teamId);
+  if (!(await repository.getPlayer(teamId, id))) throw new HttpError(404, "Player not found");
+  const patch = {
+    fullName: input.fullName,
+    dateOfBirth: input.dateOfBirth,
+    jerseyNumber: input.jerseyNumber,
+    position: input.position,
+  };
+  if (input.photo) patch.photoUrl = await uploadPlayerPhoto(teamId, id, parsePhoto(input.photo));
+  if (input.document) patch.document = parseDocument(input.document);
+  await repository.updatePlayer(teamId, id, patch);
+  return serializePlayer(await repository.getPlayer(teamId, id));
+}
+
 async function addPlayer(req, res, next) {
   try {
     const teamId = req.user.teamProfileId;
-    const { limit } = await teamSport(teamId);
-    const input = playerBody.parse(req.body);
-    if (!input.photo) throw new HttpError(400, "Add the player's photo");
-    if ((await repository.countPlayers(teamId)) >= limit)
-      throw new HttpError(400, `A squad can have at most ${limit} players`);
-    const photo = parsePhoto(input.photo);
-    const document = input.document ? parseDocument(input.document) : null;
-    const id = await repository.newPlayerId();
-    const photoUrl = await uploadPlayerPhoto(teamId, id, photo);
-    await repository.insertPlayer(teamId, id, {
-      fullName: input.fullName,
-      dateOfBirth: input.dateOfBirth ?? null,
-      jerseyNumber: input.jerseyNumber ?? null,
-      position: input.position ?? null,
-      photoUrl,
-      document,
-    });
+    const data = await createPlayer(teamId, playerBody.parse(req.body), { requirePhoto: true });
     await repository.markEdited(teamId);
-    res.status(201).json({ data: serializePlayer(await repository.getPlayer(teamId, id)) });
+    res.status(201).json({ data });
   } catch (error) {
     next(error);
   }
@@ -110,20 +132,9 @@ async function updatePlayer(req, res, next) {
   try {
     const teamId = req.user.teamProfileId;
     const id = z.uuid().parse(req.params.id);
-    await teamSport(teamId);
-    const input = playerBody.partial().parse(req.body);
-    if (!(await repository.getPlayer(teamId, id))) throw new HttpError(404, "Player not found");
-    const patch = {
-      fullName: input.fullName,
-      dateOfBirth: input.dateOfBirth,
-      jerseyNumber: input.jerseyNumber,
-      position: input.position,
-    };
-    if (input.photo) patch.photoUrl = await uploadPlayerPhoto(teamId, id, parsePhoto(input.photo));
-    if (input.document) patch.document = parseDocument(input.document);
-    await repository.updatePlayer(teamId, id, patch);
+    const data = await changePlayer(teamId, id, playerBody.partial().parse(req.body));
     await repository.markEdited(teamId);
-    res.json({ data: serializePlayer(await repository.getPlayer(teamId, id)) });
+    res.json({ data });
   } catch (error) {
     next(error);
   }
@@ -256,8 +267,61 @@ async function reviewRoster(req, res, next) {
   }
 }
 
+// ---- manager edits a team's squad ----------------------------------------
+async function managerAddPlayer(req, res, next) {
+  try {
+    const teamId = z.uuid().parse(req.params.id);
+    const data = await createPlayer(teamId, playerBody.parse(req.body), { requirePhoto: false });
+    res.status(201).json({ data });
+  } catch (error) {
+    next(error);
+  }
+}
+
+async function managerUpdatePlayer(req, res, next) {
+  try {
+    const teamId = z.uuid().parse(req.params.id);
+    const id = z.uuid().parse(req.params.playerId);
+    res.json({ data: await changePlayer(teamId, id, playerBody.partial().parse(req.body)) });
+  } catch (error) {
+    next(error);
+  }
+}
+
+async function managerRemovePlayer(req, res, next) {
+  try {
+    const teamId = z.uuid().parse(req.params.id);
+    const id = z.uuid().parse(req.params.playerId);
+    if (!(await repository.deletePlayer(teamId, id))) throw new HttpError(404, "Player not found");
+    deletePlayerPhoto(teamId, id);
+    res.status(204).end();
+  } catch (error) {
+    next(error);
+  }
+}
+
+// Lets a manager who built the squad on the team's behalf approve it without the team submitting first.
+async function managerApprove(req, res, next) {
+  try {
+    const teamId = z.uuid().parse(req.params.id);
+    const team = await teamRepository.getTeam(teamId);
+    if (!team) throw new HttpError(404, "Team not found");
+    if (!TEAM_SPORT_LIMITS[team.sport]) throw new HttpError(400, `${team.sport} teams don't register a squad`);
+    const note = z.object({ note: z.preprocess(blank, z.string().trim().max(1000).nullable().optional()) }).parse(req.body).note ?? null;
+    if ((await repository.countPlayers(teamId)) < 1) throw new HttpError(400, "Add at least one player before approving");
+    if (team.roster_status === "approved") throw new HttpError(409, "This squad is already approved");
+    await repository.approveRoster(teamId, { note, reviewerId: req.user.id });
+    const after = await teamRepository.getTeam(teamId);
+    notify.rosterReviewed({ team: after, approved: true, note });
+    res.json({ data: { status: after.roster_status, reviewNote: after.roster_review_note, reviewedAt: after.roster_reviewed_at } });
+  } catch (error) {
+    next(error);
+  }
+}
+
 module.exports = {
   reviewRoster,
   getRoster, addPlayer, updatePlayer, removePlayer, submit, teamDocument,
   managerRoster, managerDocument,
+  managerAddPlayer, managerUpdatePlayer, managerRemovePlayer, managerApprove,
 };
