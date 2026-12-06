@@ -158,6 +158,22 @@ function travelBookingCreated(booking) {
     sendMailSafe({ to: await managerEmails(), ...templates.managerNewTravelBooking({ booking }) });
   });
 }
+function customTripCreated(request) {
+  return run("customTripCreated", async () => {
+    if (request.contactEmail) sendMailSafe({ to: request.contactEmail, ...templates.customTripReceived({ request }) });
+    sendMailSafe({ to: await managerEmails(), ...templates.managerNewCustomTrip({ request }) });
+  });
+}
+function customTripQuote(request) {
+  return run("customTripQuote", async () => { if (request.contactEmail) sendMailSafe({ to: request.contactEmail, ...templates.customTripQuote({ request }) }); });
+}
+function customTripDeclined(request) {
+  return run("customTripDeclined", async () => sendMailSafe({ to: await managerEmails(), ...templates.managerCustomTripDeclined({ request }) }));
+}
+function customTripClosed(request) {
+  return run("customTripClosed", async () => { if (request.contactEmail) sendMailSafe({ to: request.contactEmail, ...templates.customTripClosed({ request }) }); });
+}
+
 function travelBookingStatus(booking, reason) {
   return run("travelBookingStatus", async () => {
     if (booking.contactEmail) sendMailSafe({ to: booking.contactEmail, ...templates.travelBookingStatus({ booking, reason }) });
@@ -304,6 +320,10 @@ function vendorPayout(payout) {
 }
 
 module.exports = {
+  customTripCreated,
+  customTripQuote,
+  customTripDeclined,
+  customTripClosed,
   sendVerification,
   sendPasswordReset,
   shopShipmentShipped,

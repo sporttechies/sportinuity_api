@@ -33,7 +33,7 @@ function serializeTrip(r) {
 }
 
 // Trips people can still see: published, or closed but not yet over. Draft/archived never appear.
-const VISIBLE = `(p.status = 'published' OR p.status = 'closed') AND p.end_date >= CURRENT_DATE`;
+const VISIBLE = `(p.status = 'published' OR p.status = 'closed') AND p.end_date >= CURRENT_DATE AND NOT p.is_custom`;
 
 const listTrips = wrap(async (req, res) => {
   const where = [VISIBLE];
@@ -78,7 +78,7 @@ function publicBooking(b) {
 
 const book = wrap(async (req, res) => {
   const slug = z.string().trim().min(1).max(120).parse(req.params.slug);
-  const { rows } = await query(`SELECT id FROM travel_packages WHERE slug = $1`, [slug]);
+  const { rows } = await query(`SELECT id FROM travel_packages WHERE slug = $1 AND NOT is_custom`, [slug]);
   if (!rows.length) throw new HttpError(404, "Trip not found");
   const body = bookings.createBody.parse(req.body);
   const id = await bookings.createBooking(rows[0].id, body, { online: true });

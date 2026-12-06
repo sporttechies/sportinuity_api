@@ -719,7 +719,77 @@ function passwordReset({ name, url }) {
 }
 
 
+// ---- Custom travel requests -----------------------------------------------------------
+const customLink = (r) => `${publicUrl()}/custom-trip/${encodeURIComponent(r.reference)}`;
+const fmtMoney = (cents, cur) => `${(Number(cents) / 100).toLocaleString("en", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${cur}`;
+const customRows = (r) => [
+  ["Request", r.reference], ["Destination", r.destination],
+  ["Dates", r.startDate ? `${r.startDate}${r.endDate ? ` to ${r.endDate}` : ""}${r.flexibleDates ? " (flexible)" : ""}` : r.flexibleDates ? "Flexible" : "-"],
+  ["Travellers", String(r.travellers)],
+];
+
+function customTripReceived({ request: r }) {
+  return {
+    subject: `We received your trip request ${r.reference}`,
+    html: layout({
+      preheader: `Request ${r.reference} for ${r.destination}`,
+      heading: "We've got your trip request",
+      bodyHtml: `<p>Hi ${esc(r.contactName)}, thanks for telling us about your trip. Our travel team will put together a tailored itinerary and price, and email it to you. Keep your reference handy: you'll need it with the email or phone number you gave us.</p>${detailsTable(customRows(r))}`,
+      cta: { label: "View your request", href: customLink(r) },
+    }),
+    text: `Trip request ${r.reference} received. View it: ${customLink(r)}`,
+  };
+}
+
+function managerNewCustomTrip({ request: r }) {
+  return {
+    subject: `New custom trip request ${r.reference} - ${r.destination}`,
+    html: layout({
+      preheader: `${r.organisation || r.contactName} wants a trip to ${r.destination}.`,
+      heading: "New custom trip request",
+      bodyHtml: detailsTable([...customRows(r), ["Customer", r.organisation ? `${r.organisation} (${r.contactName})` : r.contactName], ["Type", r.customerType], ["Email", r.contactEmail], ["Phone", r.contactPhone], ["Budget", r.budgetCents != null ? fmtMoney(r.budgetCents, r.currency) : "-"], ["Purpose", r.purpose || "-"]]),
+      cta: { label: "Open request", href: `${managerUrl()}/travel/custom/${r.id}` },
+    }),
+    text: `New custom trip request ${r.reference}. ${managerUrl()}/travel/custom/${r.id}`,
+  };
+}
+
+function customTripQuote({ request: r }) {
+  const q = r.quote;
+  return {
+    subject: `Your tailored trip quote ${r.reference}`,
+    html: layout({
+      preheader: `${q.title}: ${fmtMoney(q.totalCents, r.currency)} for ${r.travellers}`,
+      heading: "Your quote is ready",
+      bodyHtml: `<p>Hi ${esc(r.contactName)}, we've prepared a tailored itinerary for you.</p>${detailsTable([["Trip", q.title], ["Dates", `${q.startDate} to ${q.endDate}`], ["Price per traveller", fmtMoney(q.pricePerTravellerCents, r.currency)], ["Travellers", String(r.travellers)], ["Total", fmtMoney(q.totalCents, r.currency)], ["Valid until", q.validUntil]])}<p>Open your quote to see the day-by-day itinerary and accept it online. After you accept, we'll send an invoice for payment by bank transfer.</p>`,
+      cta: { label: "View your quote", href: customLink(r) },
+    }),
+    text: `Your quote ${r.reference} is ready: ${customLink(r)} (valid until ${q.validUntil})`,
+  };
+}
+
+function managerCustomTripDeclined({ request: r }) {
+  return {
+    subject: `Quote declined: ${r.reference}`,
+    html: layout({ preheader: `${r.contactName} declined the quote.`, heading: "Quote declined", bodyHtml: `${detailsTable(customRows(r))}<p>${r.declineReason ? `Reason: ${esc(r.declineReason)}` : "No reason given."}</p>`, cta: { label: "Open request", href: `${managerUrl()}/travel/custom/${r.id}` } }),
+    text: `Quote declined: ${r.reference}. ${managerUrl()}/travel/custom/${r.id}`,
+  };
+}
+
+function customTripClosed({ request: r }) {
+  return {
+    subject: `About your trip request ${r.reference}`,
+    html: layout({ preheader: "An update on your request.", heading: "An update on your trip request", bodyHtml: `<p>Hi ${esc(r.contactName)}, unfortunately we can't put together this trip right now.</p>${r.closeReason ? `<p>${esc(r.closeReason)}</p>` : ""}<p>You're welcome to send a new request, or look at our published trips.</p>`, cta: { label: "See trips", href: `${publicUrl()}/travel` } }),
+    text: `We can't put together trip request ${r.reference} right now. ${r.closeReason || ""}`,
+  };
+}
+
 module.exports = {
+  customTripReceived,
+  managerNewCustomTrip,
+  customTripQuote,
+  managerCustomTripDeclined,
+  customTripClosed,
   securityLink,
   verifyEmail,
   passwordReset,

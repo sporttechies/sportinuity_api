@@ -108,7 +108,7 @@ function checkDates({ startDate, endDate, bookingDeadline }) {
 }
 
 const list = wrap(async (req, res) => {
-  const where = [];
+  const where = ["NOT p.is_custom"];
   const vals = [];
   if (req.query.status) {
     const statuses = String(req.query.status).split(",").filter((s) => ["draft", "published", "closed", "archived"].includes(s));
@@ -119,7 +119,7 @@ const list = wrap(async (req, res) => {
     `SELECT ${SELECT} FROM travel_packages p ${where.length ? "WHERE " + where.join(" AND ") : ""} ORDER BY p.start_date DESC, p.title LIMIT 200`,
     vals,
   );
-  const counts = await query(`SELECT status, count(*)::int AS n FROM travel_packages GROUP BY status`);
+  const counts = await query(`SELECT status, count(*)::int AS n FROM travel_packages WHERE NOT is_custom GROUP BY status`);
   res.json({ data: rows.map((r) => serialize(r)), counts: Object.fromEntries(counts.rows.map((c) => [c.status, c.n])) });
 });
 
