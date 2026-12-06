@@ -42,6 +42,7 @@ const registerBody = z.object({
 const loginBody = z.object({ email: z.string().trim().email(), password: z.string().min(8).max(128) });
 
 const register = wrap(async (req, res) => {
+  await require("../../shared/settings").assertSignupsOpen("vendors");
   const b = registerBody.parse(req.body);
   if ((await query(`SELECT 1 FROM auth_accounts WHERE lower(email) = $1`, [b.email])).rows.length) throw new HttpError(409, "An account already exists for this email");
   const hash = await bcrypt.hash(b.password, 12);

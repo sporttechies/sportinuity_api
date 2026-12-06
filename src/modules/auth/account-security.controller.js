@@ -7,7 +7,7 @@ const { HttpError } = require("../../shared/http-error");
 const tokens = require("../../shared/email-tokens");
 const notify = require("../../shared/mail/notify");
 
-const AUDIENCE_TYPE = { customer: "customer", vendor: "vendor", team: "team_admin" };
+const AUDIENCE_TYPE = { customer: ["customer"], vendor: ["vendor"], team: ["team_admin"], staff: ["manager", "shop_manager", "owner"] };
 
 /** Guest orders placed with this (now verified) email become part of the customer's account. */
 async function linkGuestOrders(accountId, email) {
@@ -35,13 +35,13 @@ const resend = async (req, res, next) => {
   } catch (e) { next(e); }
 };
 
-const forgotBody = z.object({ email: z.string().trim().email().max(254), audience: z.enum(["customer", "vendor", "team"]) });
+const forgotBody = z.object({ email: z.string().trim().email().max(254), audience: z.enum(["customer", "vendor", "team", "staff"]) });
 const forgot = async (req, res, next) => {
   try {
     const b = forgotBody.parse(req.body);
     // Same answer whether or not the email exists, so this can't be used to find out who has an account.
     const reply = () => res.json({ message: "If there's an account for that email, we've sent a link to reset the password." });
-    const acc = (await query(`SELECT id, email, display_name AS name, account_type FROM auth_accounts WHERE lower(email) = lower($1) AND account_type = $2 AND account_status = 'active'`, [b.email, AUDIENCE_TYPE[b.audience]])).rows[0];
+    const acc = (await query(`SELECT id, email, display_name AS name, account_type FROM auth_accounts WHERE lower(email) = lower($1) AND account_type = ANY($2) AND account_status = 'active'`, [b.email, AUDIENCE_TYPE[b.audience]])).rows[0];
     if (acc && !(await tokens.issuedRecently(acc.id, "reset_password"))) notify.sendPasswordReset(acc);
     reply();
   } catch (e) { next(e); }

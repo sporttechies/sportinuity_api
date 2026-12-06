@@ -25,6 +25,7 @@ const userOut = (a) => ({ id: a.id, email: a.email, name: a.name, organisation: 
 const tokenFor = (a) => signToken({ sub: a.id, email: a.email, role: "organiser" });
 
 const register = wrap(async (req, res) => {
+  await require("../../shared/settings").assertSignupsOpen("organisers");
   const b = registerBody.parse(req.body);
   if ((await query(`SELECT 1 FROM auth_accounts WHERE lower(email) = $1`, [b.email])).rows.length)
     throw new HttpError(409, "An account already exists for this email");

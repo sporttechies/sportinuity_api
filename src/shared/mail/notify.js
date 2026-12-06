@@ -3,8 +3,11 @@
 const { query } = require("../../config/db");
 const { sendMailSafe, sendMailTracked } = require("./mailer");
 const templates = require("./templates");
+const settings = require("../settings");
 
 async function managerEmails() {
+  const fromSettings = (await settings.get("notifications")).managerEmails;
+  if (fromSettings.length) return fromSettings;
   const override = (process.env.MANAGER_NOTIFY_EMAIL || "")
     .split(",")
     .map((email) => email.trim())
@@ -36,7 +39,7 @@ async function run(label, job) {
 
 // ---- Account security (verification and password reset) --------------------------
 const { issue } = require("../email-tokens");
-const AUDIENCE = { customer: "customer", vendor: "vendor", team_admin: "team" };
+const AUDIENCE = { customer: "customer", vendor: "vendor", team_admin: "team", manager: "manager", shop_manager: "shop_manager", owner: "owner" };
 
 /** Emails a "confirm your email" link. Never throws. */
 function sendVerification(account) {
@@ -53,6 +56,14 @@ function sendPasswordReset(account) {
     if (!audience) return;
     const token = await issue(account.id, "reset_password");
     sendMailSafe({ to: account.email, ...templates.passwordReset({ name: account.name, url: templates.securityLink(audience, "reset", token) }) });
+  });
+}
+
+function sendStaffInvite({ account, invitedBy }) {
+  return run("sendStaffInvite", async () => {
+    const token = await issue(account.id, "reset_password", { ttlMs: 7 * 24 * 60 * 60 * 1000 });
+    const role = { manager: "manager", shop_manager: "shop manager", owner: "owner" }[account.account_type] || "staff";
+    sendMailSafe({ to: account.email, ...templates.staffInvite({ name: account.name, role, invitedBy, url: templates.securityLink(account.account_type, "reset", token) }) });
   });
 }
 
@@ -363,6 +374,7 @@ module.exports = {
   teamAdminEmails,
   teamRegistered,
   sendTeamInvite,
+  sendStaffInvite,
   requestCreated,
   requestStatusChanged,
 };

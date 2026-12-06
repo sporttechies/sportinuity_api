@@ -61,6 +61,8 @@ const login = wrap(async (req, res) => {
   const a = rows[0];
   if (!a || a.account_status !== "active" || !(await bcrypt.compare(b.password, a.password_hash)))
     return res.status(401).json({ message: "Invalid email or password" });
+  await query(`UPDATE auth_accounts SET last_login_at = now() WHERE id = $1`, [a.id]);
+  await require("../../shared/audit").record(req, { action: "staff.login", summary: "Signed in", actor: { id: a.id, name: a.name, email: a.email, role: a.role }, status: 200 });
   res.json({ user: staffOut(a), token: signToken({ sub: a.id, email: a.email, role: a.role }) });
 });
 const me = wrap(async (req, res) => res.json({ user: staffOut(req.user) }));

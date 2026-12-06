@@ -26,6 +26,7 @@ const registerBody = z.object({
 const loginBody = z.object({ email: z.string().trim().email(), password: z.string().min(8).max(128) });
 
 const register = wrap(async (req, res) => {
+  await require("../../shared/settings").assertSignupsOpen("customers");
   const b = registerBody.parse(req.body);
   if ((await query(`SELECT 1 FROM auth_accounts WHERE lower(email) = $1`, [b.email])).rows.length) throw new HttpError(409, "An account already exists for this email. Try signing in.");
   const hash = await bcrypt.hash(b.password, 12);
@@ -73,6 +74,7 @@ const google = wrap(async (req, res) => {
         account = byEmail;
         await client.query(`UPDATE auth_accounts SET email_verified_at = COALESCE(email_verified_at, now()) WHERE id = $1`, [account.id]);
       } else {
+        await require("../../shared/settings").assertSignupsOpen("customers");
         isNew = true;
         account = (await client.query(`INSERT INTO auth_accounts (email, display_name, password_hash, account_type, email_verified_at, password_set) VALUES ($1,$2,$3,'customer', now(), false) RETURNING *`, [g.email, g.name, await bcrypt.hash(require("crypto").randomBytes(32).toString("hex"), 10)])).rows[0];
       }

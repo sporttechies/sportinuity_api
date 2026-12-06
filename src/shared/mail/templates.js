@@ -686,9 +686,18 @@ function vendorPayoutRecorded({ vendor: v, payout: p }) {
 }
 
 // ---- Account security -------------------------------------------------------------
-const appBase = { customer: () => (process.env.SHOP_APP_URL || "http://localhost:3003").replace(/\/$/, ""), vendor: () => (process.env.VENDOR_APP_URL || "http://localhost:3004").replace(/\/$/, ""), team: () => publicUrl() };
+const envUrl = (name, fallback) => (process.env[name] || fallback).replace(/\/$/, "");
+const appBase = {
+  customer: () => envUrl("SHOP_APP_URL", "http://localhost:3003"),
+  vendor: () => envUrl("VENDOR_APP_URL", "http://localhost:3004"),
+  team: () => publicUrl(),
+  manager: () => envUrl("MANAGER_APP_URL", "http://localhost:3001"),
+  shop_manager: () => envUrl("SHOP_MANAGER_URL", "http://localhost:3002"),
+  owner: () => envUrl("OWNER_APP_URL", "http://localhost:3006"),
+};
 const securityLink = (audience, kind, token) => {
-  const path = { customer: { verify: "/account/verify-email", reset: "/account/reset-password" }, vendor: { verify: "/verify-email", reset: "/reset-password" }, team: { verify: "/verify-email", reset: "/reset-password" } }[audience][kind];
+  const path = { customer: { verify: "/account/verify-email", reset: "/account/reset-password" } }[audience]?.[kind]
+    ?? { verify: "/verify-email", reset: "/reset-password" }[kind];
   return `${appBase[audience]()}${path}?token=${encodeURIComponent(token)}`;
 };
 
@@ -718,6 +727,19 @@ function passwordReset({ name, url }) {
   };
 }
 
+
+function staffInvite({ name, role, url, invitedBy }) {
+  return {
+    subject: "Your Sportinuity staff account",
+    html: layout({
+      preheader: "Set your password to get started.",
+      heading: `Welcome, ${name}`,
+      bodyHtml: `<p>${invitedBy ? `${invitedBy} has` : "You have been"} set up a Sportinuity staff account for you (${role}). Use the button below to choose your password. The link works for 7 days and can be used once.</p><p style="color:#5b6b78;font-size:13px">If the link has expired, ask the person who invited you to send a new one.</p>`,
+      cta: { label: "Set my password", href: url },
+    }),
+    text: `A Sportinuity staff account (${role}) was set up for you. Choose your password: ${url}\n\nThe link works for 7 days.`,
+  };
+}
 
 function teamInvite({ name, teamName, url, invitedBy }) {
   return {
@@ -808,6 +830,7 @@ module.exports = {
   verifyEmail,
   passwordReset,
   teamInvite,
+  staffInvite,
   shopShipmentShipped,
   vendorShipmentToSend,
   vendorPayoutRecorded,

@@ -7,6 +7,9 @@ const { HttpError } = require("../../shared/http-error");
 const { SPORTS } = require("../../shared/constants");
 const { logoPath } = require("../../shared/team-logo");
 const { teamDetails, ensureEditionOpen } = require("../team/team-details");
+const { query } = require("../../config/db");
+const audit = require("../../shared/audit");
+const settings = require("../../shared/settings");
 
 const optionalText = (max) =>
   z
@@ -66,6 +69,8 @@ async function loginManager(req, res, next) {
       !(await bcrypt.compare(input.password, user.password_hash))
     )
       return res.status(401).json({ message: "Invalid email or password" });
+    await query(`UPDATE auth_accounts SET last_login_at = now() WHERE id = $1`, [user.id]);
+    await audit.record(req, { action: "staff.login", summary: "Signed in", actor: { id: user.id, name: user.name, email: user.email, role: "manager" }, status: 200 });
     res.json({
       user: managerUser(user),
       token: signToken({ sub: user.id, email: user.email, role: "manager" }),
@@ -80,6 +85,7 @@ const teamToken = (user) =>
 
 async function registerTeam(req, res, next) {
   try {
+    await settings.assertSignupsOpen("teams");
     const input = registration.parse(req.body);
     const email = input.email.toLowerCase();
     await ensureEditionOpen(input.editionId);
