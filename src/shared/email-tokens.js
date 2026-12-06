@@ -8,10 +8,10 @@ const TTL = { verify_email: 3 * 24 * 60 * 60 * 1000, reset_password: 60 * 60 * 1
 const hash = (raw) => crypto.createHash("sha256").update(raw).digest("hex");
 
 /** Creates a fresh token (earlier unused ones for the same purpose stop working) and returns the raw value for the link. */
-async function issue(accountId, purpose) {
+async function issue(accountId, purpose, { ttlMs } = {}) {
   const raw = crypto.randomBytes(32).toString("base64url");
   await query(`UPDATE auth_email_tokens SET used_at = now() WHERE account_id = $1 AND purpose = $2 AND used_at IS NULL`, [accountId, purpose]);
-  await query(`INSERT INTO auth_email_tokens (account_id, purpose, token_hash, expires_at) VALUES ($1,$2,$3, now() + ($4 || ' milliseconds')::interval)`, [accountId, purpose, hash(raw), String(TTL[purpose])]);
+  await query(`INSERT INTO auth_email_tokens (account_id, purpose, token_hash, expires_at) VALUES ($1,$2,$3, now() + ($4 || ' milliseconds')::interval)`, [accountId, purpose, hash(raw), String(ttlMs || TTL[purpose])]);
   return raw;
 }
 

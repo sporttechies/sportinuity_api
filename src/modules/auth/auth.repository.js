@@ -52,6 +52,8 @@ async function createTeamAdmin({
   coachName,
   coachEmail,
   coachPhone,
+  passwordSet = true,
+  verified = false,
 }) {
   const client = await pool.connect();
   try {
@@ -68,10 +70,10 @@ async function createTeamAdmin({
       ],
     );
     const account = await client.query(
-      `INSERT INTO auth_accounts (email, display_name, password_hash, account_type)
-       VALUES ($1, $2, $3, 'team_admin')
+      `INSERT INTO auth_accounts (email, display_name, password_hash, account_type, password_set, email_verified_at)
+       VALUES ($1, $2, $3, 'team_admin', $4, CASE WHEN $5 THEN now() END)
        RETURNING id, email, display_name AS name, email_verified_at`,
-      [email, name, passwordHash],
+      [email, name, passwordHash, passwordSet, verified],
     );
     await client.query(
       `INSERT INTO team_admin_profiles (auth_account_id, team_profile_id, full_name)

@@ -56,6 +56,13 @@ function sendPasswordReset(account) {
   });
 }
 
+function sendTeamInvite({ account, teamName, invitedBy }) {
+  return run("sendTeamInvite", async () => {
+    const token = await issue(account.id, "reset_password", { ttlMs: 7 * 24 * 60 * 60 * 1000 });
+    sendMailSafe({ to: account.email, ...templates.teamInvite({ name: account.name, teamName, invitedBy, url: templates.securityLink("team", "reset", token) }) });
+  });
+}
+
 function teamRegistered({ team, admin }) {
   return run("teamRegistered", async () => {
     const welcome = templates.teamWelcome({
@@ -355,6 +362,7 @@ module.exports = {
   managerEmails,
   teamAdminEmails,
   teamRegistered,
+  sendTeamInvite,
   requestCreated,
   requestStatusChanged,
 };

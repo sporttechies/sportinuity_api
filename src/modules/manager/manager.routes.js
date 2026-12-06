@@ -10,6 +10,8 @@ router.use(requireRole("manager"));
 router.get("/dashboard", controller.dashboard);
 router.get("/my-work", mywork.myWork);
 router.get("/teams", controller.listTeams);
+router.get("/teams/options", controller.teamOptions);
+router.post("/teams", controller.createTeam);
 router.get("/teams/:id", controller.getTeam);
 router.patch("/teams/:id", controller.updateTeam);
 router.post("/teams/:id/status", controller.setTeamStatus);

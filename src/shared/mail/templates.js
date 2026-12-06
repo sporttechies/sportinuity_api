@@ -719,6 +719,20 @@ function passwordReset({ name, url }) {
 }
 
 
+function teamInvite({ name, teamName, url, invitedBy }) {
+  return {
+    subject: `Your ${teamName} account on Sportinuity`,
+    html: layout({
+      preheader: "Set your password to get started.",
+      heading: `Welcome, ${name}`,
+      bodyHtml: `<p>${invitedBy ? `${invitedBy} at Sportinuity` : "Sportinuity"} has set up a team account for <strong>${teamName}</strong>. Use the button below to choose your password and sign in. The link works for 7 days and can be used once.</p><p style="color:#5b6b78;font-size:13px">If the link has expired, use "Forgot password" on the team login page to get a new one.</p>`,
+      cta: { label: "Set my password", href: url },
+    }),
+    text: `A Sportinuity team account was set up for ${teamName}. Choose your password: ${url}\n\nThe link works for 7 days. If it expires, use "Forgot password" on the team login page.`,
+  };
+}
+
+
 // ---- Custom travel requests -----------------------------------------------------------
 const customLink = (r) => `${publicUrl()}/custom-trip/${encodeURIComponent(r.reference)}`;
 const fmtMoney = (cents, cur) => `${(Number(cents) / 100).toLocaleString("en", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${cur}`;
@@ -793,6 +807,7 @@ module.exports = {
   securityLink,
   verifyEmail,
   passwordReset,
+  teamInvite,
   shopShipmentShipped,
   vendorShipmentToSend,
   vendorPayoutRecorded,

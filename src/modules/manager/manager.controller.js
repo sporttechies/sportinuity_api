@@ -8,7 +8,12 @@ const { query } = require("../../config/db");
 const { HttpError } = require("../../shared/http-error");
 const { logoPath } = require("../../shared/team-logo");
 const { storeLogo } = require("../../shared/store-logo");
-const { SPORTS } = require("../../shared/constants");
+const { SPORTS, AGE_CATEGORIES } = require("../../shared/constants");
+const crypto = require("crypto");
+const bcrypt = require("bcryptjs");
+const authRepository = require("../auth/auth.repository");
+const notify = require("../../shared/mail/notify");
+const { teamDetails, ensureEditionOpen } = require("../team/team-details");
 
 const teamPatch = z.object({
   name: z.string().trim().min(2).max(120).optional(),
@@ -138,6 +143,55 @@ async function deleteTeam(req, res, next) {
   }
 }
 
+const optionalText = (max) => z.string().trim().max(max).optional().transform((v) => v || null);
+const createTeamBody = z.object({
+  teamName: z.string().trim().min(2, "Enter the team name").max(120),
+  sport: z.enum(SPORTS, { error: "Choose a sport" }),
+  country: z.string().trim().toUpperCase().regex(/^[A-Z]{2}$/, "Choose a country"),
+  city: optionalText(120),
+  adminName: z.string().trim().min(2, "Enter the team admin's name").max(120),
+  adminEmail: z.string().trim().toLowerCase().email("Enter a valid email").max(254),
+  // "invite": the admin gets an email to choose their own password. "password": the manager sets one now.
+  access: z.enum(["invite", "password"]).default("invite"),
+  password: z.string().min(8, "Use at least 8 characters").max(128).optional(),
+  ...teamDetails,
+});
+
+async function createTeam(req, res, next) {
+  try {
+    const b = createTeamBody.parse(req.body);
+    if (b.access === "password" && !b.password) throw new HttpError(400, "Enter a password of at least 8 characters, or choose to email an invite");
+    await ensureEditionOpen(b.editionId);
+    if (await authRepository.emailInUse(b.adminEmail)) throw new HttpError(409, "An account already exists for this email");
+    if (await authRepository.teamNameInUse(b.teamName)) throw new HttpError(409, "A team with this name is already registered");
+    const invite = b.access === "invite";
+    let user;
+    try {
+      user = await authRepository.createTeamAdmin({
+        teamName: b.teamName, name: b.adminName, email: b.adminEmail,
+        passwordHash: await bcrypt.hash(invite ? crypto.randomBytes(24).toString("base64url") : b.password, 12),
+        sport: b.sport, country: b.country, city: b.city,
+        editionId: b.editionId, ageCategory: b.ageCategory, coachName: b.coachName, coachEmail: b.coachEmail, coachPhone: b.coachPhone,
+        passwordSet: !invite,
+      });
+    } catch (error) {
+      if (error.code === "23505")
+        throw new HttpError(409, /team_profiles/.test(error.constraint || "") ? "A team with this name is already registered" : "An account already exists for this email");
+      throw error;
+    }
+    const account = { id: user.id, email: user.email, name: user.name, account_type: "team_admin" };
+    if (invite) notify.sendTeamInvite({ account, teamName: user.team.name, invitedBy: req.user.name });
+    else { notify.sendVerification(account); notify.teamRegistered({ team: user.team, admin: { name: user.name, email: user.email } }); }
+    req.params.id = user.team.id;
+    res.status(201);
+    return getTeam(req, res, next);
+  } catch (error) {
+    next(error);
+  }
+}
+
+const teamOptions = (_req, res) => res.json({ data: { sports: SPORTS, ageCategories: AGE_CATEGORIES } });
+
 async function updateMe(req, res, next) {
   try {
     const { fullName } = z
@@ -159,5 +213,7 @@ module.exports = {
   updateTeam,
   setTeamStatus,
   deleteTeam,
+  createTeam,
+  teamOptions,
   updateMe,
 };
